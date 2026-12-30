@@ -3,7 +3,7 @@ import re
 import shutil
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from webprint.config import DATA_DIR, KEEP_HOURS
@@ -21,6 +21,7 @@ class Document:
     pages: int = 0
     scan: bool = False
     created: float = 0
+    version: int = 0  # rośnie, gdy zmienia się kolejność stron; unieważnia podglądy
 
     @property
     def dir(self):
@@ -31,7 +32,7 @@ class Document:
         return self.dir / "document.pdf"
 
     def public(self):
-        return {"id": self.id, "name": self.name, "pages": self.pages, "scan": self.scan, "created": self.created}
+        return asdict(self)
 
     def save(self):
         (self.dir / "meta.json").write_text(json.dumps(self.public()), encoding="utf-8")

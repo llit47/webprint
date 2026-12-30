@@ -5,7 +5,7 @@ from werkzeug.exceptions import HTTPException
 
 from converters import ConversionError, LayoutError, parse_layout, prepare_upload, render_preview
 from printer import PrintError, cancel_job, get_status, parse_options, print_document
-from scanner import ScanError, is_scanning, scan_state, start_scan
+from scanner import ScanError, arrange_pages, is_scanning, scan_state, start_scan
 from storage import (
     add_history,
     discard_document,
@@ -54,7 +54,7 @@ def register_routes(app):
         doc = load_document(doc_id)
         if doc is None or not 1 <= page <= doc.pages:
             return fail("Nie ma takiej strony.", 404)
-        path = render_preview(doc, page, parse_layout(request.args))
+        path = render_preview(doc, page, parse_layout(request.args), thumb="thumb" in request.args)
         return send_file(path, mimetype="image/png", max_age=3600)
 
     @app.route("/api/files/<doc_id>/pdf")
@@ -83,6 +83,17 @@ def register_routes(app):
         doc.name = name if name.lower().endswith(".pdf") else f"{name}.pdf"
         doc.save()
         return jsonify({"ok": True, "file": doc.public()})
+
+    @app.route("/api/files/<doc_id>/pages", methods=["PUT"])
+    def api_arrange(doc_id):
+        doc = load_document(doc_id)
+        if doc is None or not doc.scan:
+            return fail("Tego skanu nie ma już na serwerze.", 404)
+        data = request.get_json()
+        if not isinstance(data, dict):
+            return fail("Nieprawidłowe żądanie.")
+        file = arrange_pages(doc.id, data.get("order"), data.get("total"))
+        return jsonify({"ok": True, "file": file})
 
     @app.route("/api/scans")
     def api_scans():

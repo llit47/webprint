@@ -7,9 +7,9 @@ import uuid
 from datetime import datetime
 
 from PIL import Image
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
-from storage import create_document, discard_document
+from storage import create_document, discard_document, load_document
 from webprint.config import SCANNER_DEVICE
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,32 @@ def start_scan(data, doc=None):
     return job_id
 
 
+def arrange_pages(doc_id, order, total):
+    """Układa strony skanu według listy starych numerów. Pominięte strony są usuwane."""
+    with _lock:  # w tym czasie nie może zacząć się doskanowywanie
+        if _job["state"] == "scanning" and _job.get("target") == doc_id:
+            raise ScanError("Poczekaj, aż skończy się skanowanie tego dokumentu.")
+        doc = load_document(doc_id)
+        if doc is None or doc.pages != total:
+            raise ScanError("Ten skan zmienił się w międzyczasie. Otwórz go ponownie.")
+        valid = isinstance(order, list) and order and all(type(n) is int for n in order)
+        if not valid or len(set(order)) != len(order) or not set(order) <= set(range(1, total + 1)):
+            raise ScanError("Nieprawidłowa kolejność stron.")
+        source = PdfReader(doc.pdf).pages
+        writer = PdfWriter()
+        for number in order:
+            writer.add_page(source[number - 1])
+        merged = doc.dir / "merged.pdf"
+        writer.write(merged)
+        merged.replace(doc.pdf)
+        doc.pages = len(order)
+        doc.version += 1
+        doc.save()
+        for preview in doc.dir.glob("preview-*.png"):
+            preview.unlink(missing_ok=True)
+        return doc.public()
+
+
 def _work(mode, dpi, doc):
     try:
         result = {"state": "done", "file": _scan_page(mode, dpi, doc)}
@@ -94,6 +120,10 @@ def _scan_page(mode, dpi, doc):
         doc = create_document("")
         doc.name = datetime.now().strftime("Skan %Y-%m-%d %H.%M.pdf")
         doc.scan = True
+    else:
+        doc = load_document(doc.id)  # strony mogły zmienić się tuż przed startem
+        if doc is None:
+            raise ScanError("Tego skanu nie ma już na serwerze.")
     raw, page, merged = (doc.dir / name for name in ("scan.tiff", "page.pdf", "merged.pdf"))
     try:
         if shutil.disk_usage(doc.dir).free < MIN_FREE_BYTES:

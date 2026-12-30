@@ -90,7 +90,7 @@ async function addFiles(list) {
       const body = new FormData();
       body.append("file", file.blob);
       const { file: saved } = await api("/api/files", { method: "POST", body });
-      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages, scan: saved.scan });
+      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages, scan: saved.scan, version: saved.version });
     } catch (error) {
       Object.assign(file, { state: "failed", error: error.message });
     }
@@ -110,7 +110,7 @@ async function reopen(id) {
   }
   try {
     const { file } = await api(`/api/files/${id}`);
-    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, page: 1 };
+    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, version: file.version, page: 1 };
     files.push(entry);
     activeKey = entry.key;
     renderFiles();
@@ -159,7 +159,7 @@ function renderFiles() {
 let scanning = false;
 
 function renderScan() {
-  $("scan").disabled = $("scan-more").disabled = scanning || printing;
+  $("scan").disabled = $("scan-more").disabled = $("arrange").disabled = scanning || printing;
   $("scan").textContent = scanning ? "Skanuję…" : files.length ? "Nowy skan" : "Rozpocznij skanowanie";
   $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
 }
@@ -198,6 +198,7 @@ async function scan(target) {
       entry = { key: nextKey++, name: saved.name, state: "ready", id: saved.id, scan: true };
       files.push(entry);
     }
+    entry.version = saved.version;
     entry.pages = entry.page = saved.pages; // od razu pokazujemy nową stronę
     activeKey = entry.key;
   } catch (error) {
@@ -282,6 +283,159 @@ async function renameScan() {
   refreshScans();
 }
 
+/* ---------- kolejność stron ---------- */
+
+let orderFile = null;
+let drag = null; // {item, ghost, dx, dy, x, y}
+const grid = $("order-grid");
+const LONG_PRESS = 280;
+
+const currentOrder = () => [...grid.children].map((item) => Number(item.dataset.page));
+
+function renderOrder() {
+  const order = currentOrder();
+  [...grid.children].forEach((item, index) => {
+    item.querySelector(".number").textContent = index + 1;
+    item.setAttribute("aria-label", `Strona ${index + 1} z ${order.length}. Strzałki zmieniają miejsce.`);
+    item.querySelector(".drop-page").hidden = order.length === 1;
+  });
+  const removed = orderFile.pages - order.length;
+  $("order-save").disabled = !removed && order.every((page, index) => page === index + 1);
+  $("order-save").textContent = removed ? `Zapisz i usuń ${removed} ${plural(removed, "stronę", "strony", "stron")}` : "Zapisz";
+}
+
+function openOrder() {
+  orderFile = active();
+  $("order-error").hidden = true;
+  grid.replaceChildren(...Array.from({ length: orderFile.pages }, (_, index) => {
+    const item = el("li", "page");
+    item.dataset.page = index + 1;
+    item.tabIndex = 0;
+    const image = el("img");
+    image.loading = "lazy";
+    image.draggable = false;
+    image.alt = "";
+    image.src = `/api/files/${orderFile.id}/preview/${index + 1}?thumb=1&scale=100&v=${orderFile.version}`;
+    const remove = el("button", "drop-page");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Usuń tę stronę");
+    remove.onclick = () => { item.remove(); renderOrder(); };
+    item.append(image, el("span", "number"), remove);
+    return item;
+  }));
+  renderOrder();
+  $("order-dialog").showModal();
+  grid.scrollTop = 0;
+}
+
+async function saveOrder() {
+  const button = $("order-save");
+  button.disabled = true;
+  try {
+    const { file: saved } = await api(`/api/files/${orderFile.id}/pages`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ order: currentOrder(), total: orderFile.pages }),
+    });
+    Object.assign(orderFile, { pages: saved.pages, version: saved.version, page: 1 });
+    form.pages.value = ""; // stary zakres wskazywałby inne strony
+    $("order-dialog").close();
+    renderFiles();
+    refreshScans();
+  } catch (error) {
+    $("order-error").textContent = error.message;
+    $("order-error").hidden = false;
+    button.disabled = false;
+  }
+}
+
+function moveTo(item, target) {
+  const items = [...grid.children];
+  if (items.indexOf(item) < items.indexOf(target)) target.after(item);
+  else target.before(item);
+  renderOrder();
+}
+
+function startDrag(press) {
+  const { item, x, y, pointerId } = press;
+  const box = item.getBoundingClientRect();
+  const ghost = item.cloneNode(true);
+  ghost.classList.add("ghost");
+  ghost.style.width = `${box.width}px`;
+  $("order-dialog").append(ghost);
+  item.classList.add("lifted");
+  drag = { item, ghost, dx: x - box.left, dy: y - box.top, x, y };
+  grid.setPointerCapture(pointerId); // siatka zostaje w miejscu, a kafelek zmienia pozycję w dokumencie
+  navigator.vibrate?.(15);
+  updateDrag();
+  requestAnimationFrame(autoScroll);
+}
+
+function updateDrag() {
+  drag.ghost.style.left = `${drag.x - drag.dx}px`;
+  drag.ghost.style.top = `${drag.y - drag.dy}px`;
+  const target = document.elementFromPoint(drag.x, drag.y)?.closest("#order-grid > .page");
+  if (target && target !== drag.item) moveTo(drag.item, target);
+}
+
+function autoScroll() {
+  if (!drag) return;
+  const box = grid.getBoundingClientRect();
+  const edge = 56;
+  const step = drag.y < box.top + edge ? -8 : drag.y > box.bottom - edge ? 8 : 0;
+  if (step) {
+    const before = grid.scrollTop;
+    grid.scrollTop += step;
+    if (grid.scrollTop !== before) updateDrag();
+  }
+  requestAnimationFrame(autoScroll);
+}
+
+let press = null; // wciśnięcie, które może stać się przeciąganiem
+
+function endPress() {
+  clearTimeout(press?.timer);
+  press = null;
+  if (!drag) return;
+  drag.ghost.remove();
+  drag.item.classList.remove("lifted");
+  drag = null;
+}
+
+grid.onpointerdown = (event) => {
+  const item = event.target.closest(".page");
+  if (!item || press || event.button !== 0 || event.target.closest("button")) return;
+  press = { item, x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+  // Mysz przeciąga od razu, palec dopiero po przytrzymaniu, żeby dało się przewijać.
+  if (event.pointerType !== "mouse") press.timer = setTimeout(() => startDrag(press), LONG_PRESS);
+};
+grid.onpointermove = (event) => {
+  if (!press || event.pointerId !== press.pointerId) return;
+  if (drag) {
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    updateDrag();
+  } else if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) {
+    if (event.pointerType === "mouse") startDrag(press);
+    else endPress();
+  }
+};
+grid.onpointerup = grid.onpointercancel = (event) => { if (event.pointerId === press?.pointerId) endPress(); };
+grid.addEventListener("touchmove", (event) => { if (drag) event.preventDefault(); }, { passive: false });
+grid.oncontextmenu = (event) => event.preventDefault();
+grid.onkeydown = (event) => {
+  const item = event.target;
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+  if (!step || !item.matches(".page")) return;
+  event.preventDefault();
+  const target = step < 0 ? item.previousElementSibling : item.nextElementSibling;
+  if (target) { moveTo(item, target); item.focus(); }
+};
+$("order-dialog").onclose = endPress;
+$("order-cancel").onclick = () => $("order-dialog").close();
+$("order-save").onclick = saveOrder;
+$("arrange").onclick = openOrder;
+
 /* ---------- ustawienia i podgląd ---------- */
 
 function layout() {
@@ -302,6 +456,7 @@ function renderPreview() {
   $("pager").hidden = !(file?.pages > 1);
   $("file-actions").hidden = file?.state !== "ready";
   $("scan-more").hidden = $("rename").hidden = !file?.scan;
+  $("arrange").hidden = !(file?.scan && file.pages > 1);
   if (file?.id) $("download").href = `/api/files/${file.id}/pdf`;
   if (!file) return;
 
@@ -317,7 +472,7 @@ function renderPreview() {
   $("next").disabled = file.page >= file.pages;
   if (!$("scale").checkValidity()) return;
 
-  const url = `/api/files/${file.id}/preview/${file.page}?${new URLSearchParams(layout())}`;
+  const url = `/api/files/${file.id}/preview/${file.page}?${new URLSearchParams({ ...layout(), v: file.version })}`;
   if (sheet.getAttribute("src") === url) return;
   text.textContent = sheet.hidden ? "Wczytuję podgląd…" : "";
   stage.classList.add("loading");

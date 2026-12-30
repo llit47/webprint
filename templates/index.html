@@ -64,6 +64,7 @@
       </div>
       <div class="file-actions" id="file-actions" hidden>
         <button type="button" id="scan-more">Doskanuj stronę</button>
+        <button type="button" id="arrange">Zmień kolejność</button>
         <button type="button" id="rename">Zmień nazwę</button>
         <a id="download" download>Pobierz PDF</a>
       </div>
@@ -147,10 +148,23 @@
     <p id="dialog-text"></p>
     <input id="dialog-input" type="text" maxlength="116" autocomplete="off" aria-labelledby="dialog-title">
     <div class="dialog-actions">
-      <button type="button" id="dialog-cancel">Anuluj</button>
+      <button type="button" id="dialog-cancel" class="secondary">Anuluj</button>
       <button type="submit" id="dialog-ok" value="ok" class="primary"></button>
     </div>
   </form>
+</dialog>
+
+<dialog id="order-dialog" class="wide" aria-labelledby="order-title" aria-describedby="order-hint">
+  <div class="order">
+    <h2 id="order-title">Kolejność stron</h2>
+    <p id="order-hint"><span class="for-mouse">Przeciągnij stronę w nowe miejsce.</span><span class="for-touch">Przytrzymaj stronę i przeciągnij ją w nowe miejsce.</span></p>
+    <ol id="order-grid"></ol>
+    <p id="order-error" class="notice" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="order-cancel" class="secondary">Anuluj</button>
+      <button type="button" id="order-save" class="primary">Zapisz</button>
+    </div>
+  </div>
 </dialog>
 
 <script src="{{ url_for('static', filename='app.js') }}"></script>

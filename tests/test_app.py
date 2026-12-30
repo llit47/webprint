@@ -312,3 +312,35 @@ def test_document_is_protected_while_scanning(client, fake_scanner, monkeypatch)
     monkeypatch.setitem(sane._job, "target", doc)
     assert client.delete(f"/api/files/{doc}").status_code == 409
     assert client.get(f"/api/files/{doc}").status_code == 200
+
+
+def test_arrange_scan_pages(client, fake_scanner):
+    from storage import load_document
+
+    doc_id = scan(client)["file"]["id"]
+    doc = load_document(doc_id)
+    writer = PdfWriter()
+    for width in (100, 200, 300):  # szerokość rozróżnia strony
+        writer.add_blank_page(width, 400)
+    writer.write(doc.pdf)
+    doc.pages = 3
+    doc.save()
+    url = f"/api/files/{doc_id}/pages"
+
+    def widths():
+        return [int(page.mediabox.width) for page in PdfReader(doc.pdf).pages]
+
+    before = client.get(f"/api/files/{doc_id}/preview/1?thumb=1").data
+    saved = client.put(url, json={"order": [3, 1, 2], "total": 3}).json["file"]
+    assert (saved["pages"], saved["version"], widths()) == (3, 1, [300, 100, 200])
+    assert client.get(f"/api/files/{doc_id}/preview/1?thumb=1").data.startswith(b"\x89PNG") and before
+    for bad in ([], [1, 1], [0, 1], [4], ["1"], [True], None, "12"):
+        assert client.put(url, json={"order": bad, "total": 3}).status_code == 409
+    assert client.put(url, json={"order": [1], "total": 2}).status_code == 409
+    assert widths() == [300, 100, 200]
+    assert client.put(url, json={"order": [2, 1], "total": 3}).json["file"]["pages"] == 2
+    assert widths() == [100, 300]
+    more = scan(client, append=doc_id)["file"]
+    assert (more["pages"], more["version"]) == (3, 2)
+    uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842), (595, 842)))
+    assert client.put(f"/api/files/{uploaded}/pages", json={"order": [2, 1], "total": 2}).status_code == 404

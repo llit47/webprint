@@ -134,10 +134,34 @@ dialog p { margin: 0; color: var(--muted); }
 dialog input { width: 100%; min-height: 48px; padding: 8px 14px; border: 1px solid var(--muted); border-radius: 10px; background: var(--bg); }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
 .dialog-actions button { min-height: 48px; font-size: 1rem; }
-#dialog-cancel { border: 1px solid var(--line); border-radius: 12px; background: none; }
+.dialog-actions .secondary { border: 1px solid var(--line); border-radius: 12px; background: none; }
 #dialog-ok.danger { background: var(--err); color: var(--surface); }
 
+dialog.wide { width: min(760px, calc(100vw - 24px)); }
+.order { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); padding: 22px; }
+.order .notice { margin: 12px 0 0; color: var(--err); }
+.for-touch { display: none; }
+@media (hover: none) { .for-touch { display: inline; } .for-mouse { display: none; } }
+#order-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px; margin: 16px -8px 0; padding: 8px;
+  list-style: none; overflow-y: auto; overscroll-behavior: contain; min-height: 0;
+}
+.page {
+  position: relative; border-radius: 10px; background: var(--sunken); padding: 8px 8px 4px; text-align: center; cursor: grab;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.page img { display: block; width: 100%; aspect-ratio: 210 / 297; object-fit: contain; background: #fff; border-radius: 3px; pointer-events: none; }
+.page .number { display: block; padding: 4px 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.page .drop-page {
+  position: absolute; top: 0; right: 0; width: 44px; height: 44px; border: 0; background: none; padding: 0; display: grid; place-items: center;
+}
+.page .drop-page::before { content: "×"; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; font-size: 1.1rem; line-height: 1; }
+.page.lifted { opacity: .3; outline: 2px dashed var(--accent); }
+.page.ghost { position: fixed; z-index: 1; margin: 0; pointer-events: none; cursor: grabbing; transform: scale(1.06) rotate(1.5deg); box-shadow: 0 10px 30px rgb(0 0 0 / .45); list-style: none; }
+
 @media (max-width: 760px) {
+  .order { padding: 16px; }
+  #order-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
   .tiles { gap: 12px; }
   .tiles:not(.compact) { grid-template-columns: minmax(0, 1fr); }
   .tile { padding: 20px 16px; }

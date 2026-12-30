@@ -12,6 +12,7 @@ MM = 72 / 25.4
 SHORT, LONG = 210 * MM, 297 * MM
 MARGIN = 3.5 * MM  # drukarka nie zadrukowuje 3 mm od krawędzi
 PREVIEW_DPI = 90
+THUMB_DPI = 32
 
 
 @dataclass(frozen=True)
@@ -92,15 +93,16 @@ def build_print_pdf(doc, layout):
     return _compose(doc, numbers, layout, doc.dir / f"print-{uuid.uuid4().hex}.pdf", True)
 
 
-def render_preview(doc, page, layout):
+def render_preview(doc, page, layout, thumb=False):
+    dpi = THUMB_DPI if thumb else PREVIEW_DPI
     size = "fit" if layout.fit else layout.scale
-    image = doc.dir / f"preview-{page}-{size}-{layout.orientation}.png"
+    image = doc.dir / f"preview-v{doc.version}-{page}-{size}-{layout.orientation}-{dpi}.png"
     if not image.exists():
         work = doc.dir / f"tmp-{uuid.uuid4().hex}"
         sheet = _compose(doc, [page], layout, work.with_suffix(".pdf"), False)
         try:
             subprocess.run(
-                ["pdftoppm", "-png", "-singlefile", "-r", str(PREVIEW_DPI), str(sheet), str(work)],
+                ["pdftoppm", "-png", "-singlefile", "-r", str(dpi), str(sheet), str(work)],
                 check=True,
                 timeout=60,
                 capture_output=True,
