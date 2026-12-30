@@ -1,69 +1,101 @@
-from flask import jsonify, redirect, render_template, request, url_for
+import logging
 
-from converters import prepare_for_print
-from printer import cancel_job, get_printer, get_queue, print_file
-from storage import load_history, save_upload
+from flask import jsonify, redirect, render_template, request, send_file, url_for
+from werkzeug.exceptions import HTTPException
+
+from converters import ConversionError, LayoutError, parse_layout, prepare_upload, render_preview
+from printer import PrintError, cancel_job, get_status, parse_options, print_document
+from storage import add_history, history_with_status, load_document
+
+from .config import MAX_UPLOAD_MB
+
+log = logging.getLogger(__name__)
+
+
+def fail(message, status=400):
+    return jsonify({"ok": False, "msg": message}), status
 
 
 def register_routes(app):
-    def get_print_options():
-        copies = request.form.get("copies", "1")
-        quality = request.form.get("quality", "Normal")
-        scale = request.form.get("scale", "100")
-        color = request.form.get("color", "color")
-
-        return {
-            "copies": copies,
-            "quality": quality,
-            "scale": scale,
-            "color": color,
-        }
-
     @app.route("/")
     def home():
-        return render_template("index.html", page="basic")
+        return render_template("index.html", max_mb=MAX_UPLOAD_MB)
 
-    @app.route("/advanced", methods=["GET", "POST"])
-    def advanced():
-        if request.method == "POST":
-            upload = request.files["file"]
-            path = save_upload(upload)
-            printable_path = prepare_for_print(path, upload.filename)
-            print_options = get_print_options()
-
-            print_file(printable_path, upload.filename, **print_options)
-            return redirect(url_for("home"))
-
-        return render_template("index.html", page="advanced")
-
+    # Adresy starego interfejsu (zakładki w przeglądarkach).
+    @app.route("/advanced")
     @app.route("/history")
-    def history():
-        return render_template("index.html", page="history")
-
     @app.route("/queue")
-    def queue():
-        return render_template("index.html", page="queue")
+    def old_pages():
+        return redirect(url_for("home"))
+
+    @app.route("/api/files", methods=["POST"])
+    def api_upload():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return fail("Nie wybrano pliku.")
+        return jsonify({"ok": True, "file": prepare_upload(upload)})
+
+    @app.route("/api/files/<doc_id>")
+    def api_file(doc_id):
+        doc = load_document(doc_id)
+        if doc is None:
+            return fail("Tego pliku nie ma już na serwerze. Dodaj go ponownie.", 404)
+        return jsonify({"ok": True, "file": doc.public()})
+
+    @app.route("/api/files/<doc_id>/preview/<int:page>")
+    def api_preview(doc_id, page):
+        doc = load_document(doc_id)
+        if doc is None or not 1 <= page <= doc.pages:
+            return fail("Nie ma takiej strony.", 404)
+        path = render_preview(doc, page, parse_layout(request.args))
+        return send_file(path, mimetype="image/png", max_age=3600)
 
     @app.route("/api/print", methods=["POST"])
     def api_print():
-        upload = request.files["file"]
-        path = save_upload(upload)
-        printable_path = prepare_for_print(path, upload.filename)
-        print_options = get_print_options()
+        data = request.get_json()
+        if not isinstance(data, dict):
+            return fail("Nieprawidłowe żądanie.")
+        doc = load_document(str(data.get("id", "")))
+        if doc is None:
+            return fail("Tego pliku nie ma już na serwerze. Dodaj go ponownie.", 404)
 
-        ok, msg = print_file(printable_path, upload.filename, **print_options)
-        return jsonify({"ok": ok, "msg": msg})
-
-    @app.route("/api/history")
-    def api_history():
-        return jsonify(load_history())
+        job = print_document(doc, parse_layout(data), parse_options(data))
+        # Zadanie jest już w kolejce: błąd zapisu historii nie może udawać błędu druku.
+        try:
+            add_history(doc, job)
+        except OSError:
+            log.exception("Nie udało się zapisać historii dla %s", job)
+        return jsonify({"ok": True, "job": job})
 
     @app.route("/api/status")
     def api_status():
-        return jsonify({"printer": get_printer(), "queue": get_queue()})
+        return jsonify(get_status())
 
-    @app.route("/api/cancel", methods=["POST"])
-    def api_cancel():
-        job = request.json.get("job")
+    @app.route("/api/history")
+    def api_history():
+        return jsonify(history_with_status())
+
+    @app.route("/api/jobs/<job>/cancel", methods=["POST"])
+    def api_cancel(job):
         cancel_job(job)
         return jsonify({"ok": True})
+
+    @app.errorhandler(ConversionError)
+    @app.errorhandler(LayoutError)
+    def bad_input(error):
+        return fail(str(error), 422)
+
+    @app.errorhandler(PrintError)
+    def print_failed(error):
+        return fail(str(error), 502)
+
+    @app.errorhandler(413)
+    def too_large(_error):
+        return fail(f"Plik jest za duży (limit {MAX_UPLOAD_MB} MB).", 413)
+
+    @app.errorhandler(Exception)
+    def unexpected(error):
+        if isinstance(error, HTTPException):
+            return fail(error.description, error.code)
+        log.exception("Nieobsłużony błąd")
+        return fail("Coś poszło nie tak po stronie serwera. Szczegóły są w logach.", 500)

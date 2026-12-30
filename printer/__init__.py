@@ -1,3 +1,21 @@
-from .cups import cancel_job, get_printer, get_queue, print_file
+from .cups import (
+    PrintError,
+    PrintOptions,
+    cancel_job,
+    finished_jobs,
+    get_status,
+    parse_options,
+    print_document,
+    queued_jobs,
+)
 
-__all__ = ["cancel_job", "get_printer", "get_queue", "print_file"]
+__all__ = [
+    "PrintError",
+    "PrintOptions",
+    "cancel_job",
+    "finished_jobs",
+    "get_status",
+    "parse_options",
+    "print_document",
+    "queued_jobs",
+]

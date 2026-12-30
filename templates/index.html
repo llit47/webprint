@@ -1,232 +1,116 @@
 <!doctype html>
-<html>
+<html lang="pl">
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-
-<style>
-:root {
-    --bg:#0f1115;
-    --card:#171a21;
-    --text:#e6e6e6;
-    --muted:#9aa0a6;
-    --accent:#4f9cff;
-    --ok:#39d98a;
-    --err:#ff4f4f;
-}
-
-body {
-    margin:0;
-    font-family:system-ui;
-    background:var(--bg);
-    color:var(--text);
-    display:flex;
-    justify-content:center;
-}
-
-.container { width:100%; max-width:650px; padding:20px; }
-
-.card {
-    background:var(--card);
-    padding:18px;
-    border-radius:14px;
-}
-
-.tabs {
-    display:grid;
-    grid-template-columns:repeat(4,1fr);
-    gap:6px;
-    margin-bottom:15px;
-}
-
-.tab {
-    text-align:center;
-    padding:10px;
-    border-radius:10px;
-    background:#0d0f14;
-    color:var(--muted);
-    text-decoration:none;
-    font-size:13px;
-}
-
-.tab.active {
-    background:var(--accent);
-    color:white;
-}
-
-input, select {
-    width:100%;
-    box-sizing:border-box;
-    padding:10px;
-    margin:6px 0 12px;
-    border-radius:10px;
-    border:1px solid #2a2f3a;
-    background:#0d0f14;
-    color:var(--text);
-}
-
-button {
-    width:100%;
-    padding:12px;
-    border:0;
-    border-radius:10px;
-    background:var(--accent);
-    color:white;
-    font-weight:600;
-}
-
-.status {
-    margin-top:12px;
-    padding:10px;
-    border-radius:10px;
-    white-space:pre-wrap;
-}
-
-.ok { background:rgba(57,217,138,0.15); color:var(--ok); }
-.err { background:rgba(255,79,79,0.15); color:var(--err); }
-
-pre {
-    background:#0d0f14;
-    padding:10px;
-    border-radius:10px;
-    overflow:auto;
-    font-size:12px;
-}
-
-.small { font-size:12px; color:var(--muted); }
-</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Drukowanie</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
+<body data-max-mb="{{ max_mb }}">
 
-<body>
-<div class="container">
-<div class="card">
+<header>
+  <h1>Drukowanie</h1>
+  <div class="printer" id="printer" data-level="unknown">
+    <div class="printer-state" role="status"><span class="dot"></span><span id="printer-text">Sprawdzam drukarkę…</span></div>
+    <ul class="inks" id="inks" aria-label="Poziom tuszu"></ul>
+  </div>
+</header>
 
-<div class="tabs">
-<a class="tab {{'active' if page=='basic'}}" href="/">Podstawowy</a>
-<a class="tab {{'active' if page=='advanced'}}" href="/advanced">Zaawansowany</a>
-<a class="tab {{'active' if page=='history'}}" href="/history">Historia</a>
-<a class="tab {{'active' if page=='queue'}}" href="/queue">Kolejka</a>
-</div>
+<main>
+  <div id="notice" class="notice" role="alert" hidden></div>
 
-{% if page == "basic" %}
+  <input type="file" id="picker" class="visually-hidden" multiple tabindex="-1" aria-label="Wybierz pliki"
+    accept=".pdf,image/*,.heic,.heif,.doc,.docx,.odt,.rtf,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.txt,.md,.log,.csv">
 
-<form id="printForm">
-<input type="file" name="file" required>
-<button>DRUKUJ</button>
-</form>
+  <button type="button" id="drop" class="drop">
+    <strong>Wybierz pliki do druku</strong>
+    <span>albo przeciągnij je tutaj</span>
+    <small>PDF, zdjęcia, Word, Excel, PowerPoint, tekst · do {{ max_mb }} MB</small>
+  </button>
 
-<div id="status"></div>
+  <div id="workspace" class="workspace" hidden>
+    <section class="preview" aria-label="Podgląd">
+      <ul id="files" class="files"></ul>
+      <div class="stage" id="stage">
+        <img id="sheet" alt="" hidden>
+        <p id="stage-text"></p>
+      </div>
+      <div class="pager" id="pager" hidden>
+        <button type="button" id="prev" aria-label="Poprzednia strona">‹</button>
+        <span id="page-label" aria-live="polite"></span>
+        <button type="button" id="next" aria-label="Następna strona">›</button>
+      </div>
+    </section>
 
-<script>
-document.getElementById("printForm").onsubmit = async (e) => {
-    e.preventDefault();
+    <form id="settings" class="settings">
+      <div class="field row">
+        <label for="copies">Kopie</label>
+        <div class="stepper">
+          <button type="button" data-step="-1" aria-label="Mniej kopii">−</button>
+          <input id="copies" name="copies" type="number" inputmode="numeric" min="1" max="99" value="1" required>
+          <button type="button" data-step="1" aria-label="Więcej kopii">+</button>
+        </div>
+      </div>
 
-    let form = new FormData(e.target);
+      <fieldset class="field">
+        <legend>Kolor</legend>
+        <div class="segments">
+          <label><input type="radio" name="color" value="color" checked><span>Kolor</span></label>
+          <label><input type="radio" name="color" value="gray"><span>Czarno-biały</span></label>
+        </div>
+      </fieldset>
 
-    let res = await fetch("/api/print", {
-        method: "POST",
-        body: form
-    });
+      <fieldset class="field">
+        <legend>Orientacja</legend>
+        <div class="segments">
+          <label><input type="radio" name="orientation" value="auto" checked><span>Auto</span></label>
+          <label><input type="radio" name="orientation" value="portrait"><span>Pionowa</span></label>
+          <label><input type="radio" name="orientation" value="landscape"><span>Pozioma</span></label>
+        </div>
+      </fieldset>
 
-    let data = await res.json();
+      <div class="field" id="pages-field">
+        <label for="pages">Strony</label>
+        <input id="pages" name="pages" type="text" placeholder="Wszystkie, albo np. 1-3, 5" autocomplete="off">
+      </div>
 
-    document.getElementById("status").innerHTML =
-        `<div class='status ${data.ok ? "ok":"err"}'>${data.msg}</div>`;
-};
-</script>
+      <details class="field">
+        <summary>Rozmiar i jakość</summary>
+        <div class="field">
+          <label for="size">Rozmiar na kartce</label>
+          <select id="size" name="size">
+            <option value="fit">Dopasuj do strony</option>
+            <option value="100">Oryginalny (100%)</option>
+            <option value="custom">Własna skala</option>
+          </select>
+        </div>
+        <div class="field" id="scale-field" hidden>
+          <label for="scale">Skala w procentach</label>
+          <input id="scale" type="number" inputmode="numeric" min="10" max="400" value="100">
+        </div>
+        <div class="field">
+          <label for="quality">Jakość</label>
+          <select id="quality" name="quality">
+            <option value="normal" selected>Normalna</option>
+            <option value="high">Wysoka</option>
+          </select>
+        </div>
+      </details>
 
-{% elif page == "advanced" %}
+      <div class="submit">
+        <button type="submit" id="print" class="primary">Drukuj</button>
+      </div>
+    </form>
+  </div>
 
-<form method="post" enctype="multipart/form-data">
-<input type="file" name="file" required>
+  <section class="history" aria-labelledby="history-title">
+    <h2 id="history-title">Ostatnie wydruki</h2>
+    <ul id="history"><li class="empty">Wczytuję…</li></ul>
+  </section>
+</main>
 
-<label>Kopie</label>
-<input name="copies" value="1">
-
-<label>Skala</label>
-<input name="scale" value="100">
-
-<label>Orientacja</label>
-<select name="orientation">
-<option value="portrait">Pionowa</option>
-<option value="landscape">Pozioma</option>
-</select>
-
-<label>Kolor</label>
-<select name="color">
-<option value="Color">Kolor</option>
-<option value="Mono">Mono</option>
-</select>
-
-<label>Jakość</label>
-<select name="quality">
-<option value="PlainNormal">Normal</option>
-<option value="PlainFast">Fast</option>
-<option value="Best">Best</option>
-</select>
-
-<button>DRUKUJ</button>
-</form>
-
-{% elif page == "history" %}
-
-<h3>Historia</h3>
-<pre id="hist"></pre>
-
-<script>
-async function loadHist(){
-    let r = await fetch("/api/history");
-    let d = await r.json();
-
-    document.getElementById("hist").innerText =
-        d.map(x => `${x.time} | ${x.file}`).join("\n");
-}
-
-loadHist();
-setInterval(loadHist, 3000);
-</script>
-
-{% elif page == "queue" %}
-
-<h3>Drukarka</h3>
-<pre id="printer"></pre>
-
-<h3>Kolejka</h3>
-<pre id="queue"></pre>
-
-<h4>Anuluj zadanie</h4>
-<input id="job" placeholder="job-id">
-<button onclick="cancel()">Cancel</button>
-
-<script>
-
-async function refresh(){
-    let r = await fetch("/api/status");
-    let d = await r.json();
-
-    document.getElementById("printer").innerText = d.printer;
-    document.getElementById("queue").innerText = d.queue;
-}
-
-async function cancel(){
-    let job = document.getElementById("job").value;
-
-    await fetch("/api/cancel", {
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({job})
-    });
-
-    refresh();
-}
-
-refresh();
-setInterval(refresh, 2000);
-
-</script>
-
-{% endif %}
-
-</div>
-</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

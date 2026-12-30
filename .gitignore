@@ -4,3 +4,4 @@ history.json
 __pycache__/
 *.pyc
 tmp/
+.pytest_cache/

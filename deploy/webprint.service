@@ -1,0 +1,22 @@
+[Unit]
+Description=webprint - drukowanie przez przegladarke
+After=network-online.target cups.service
+Wants=network-online.target cups.service
+
+[Service]
+User=webprint
+WorkingDirectory=/opt/webprint
+EnvironmentFile=-/etc/default/webprint
+Environment=HOME=/var/lib/webprint
+ExecStart=/opt/webprint/venv/bin/gunicorn --workers 1 --threads 8 --timeout 180 --bind ${WEBPRINT_HOST}:${WEBPRINT_PORT} app:app
+StateDirectory=webprint
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

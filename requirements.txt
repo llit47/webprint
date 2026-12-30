@@ -1,0 +1,5 @@
+Flask>=3.1,<4
+gunicorn>=23
+Pillow>=11
+pillow-heif>=0.21
+pypdf>=5.1,<7
