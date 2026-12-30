@@ -19,6 +19,7 @@ GRIDS = {1: [(1, 1)], 2: [(1, 2), (2, 1)], 4: [(2, 2)]}  # (kolumny, rzędy)
 MIN_CROP = 0.02
 # Ręczny druk dwustronny: wydrukowany stos wraca do podajnika bez odwracania i obracania.
 # Drukarka bierze wtedy kartki od ostatniej, a druga strona wychodzi do góry nogami.
+# Sprawdzone na Brother DCP-J105; inna drukarka może wymagać innych wartości.
 BACK_REVERSED = True
 BACK_UPSIDE_DOWN = True
 MAX_DUPLEX_SHEETS = 100  # tyle mieści podajnik
