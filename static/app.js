@@ -76,6 +76,7 @@ function ask({ title, text = "", ok, value, danger = false }) {
 /* ---------- pliki ---------- */
 
 const active = () => files.find((f) => f.key === activeKey);
+const serverData = ({ id, name, pages, scan, version, edits }) => ({ id, name, pages, scan, version, edits });
 
 async function addFiles(list) {
   notify("");
@@ -93,7 +94,7 @@ async function addFiles(list) {
       const body = new FormData();
       body.append("file", file.blob);
       const { file: saved } = await api("/api/files", { method: "POST", body });
-      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages, scan: saved.scan, version: saved.version });
+      Object.assign(file, serverData(saved), { state: "ready" });
     } catch (error) {
       Object.assign(file, { state: "failed", error: error.message });
     }
@@ -114,7 +115,7 @@ async function reopen(id) {
   }
   try {
     const { file } = await api(`/api/files/${id}`);
-    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, version: file.version, page: 1 };
+    const entry = { ...serverData(file), key: nextKey++, state: "ready", page: 1 };
     files.push(entry);
     activeKey = entry.key;
     home = false;
@@ -180,7 +181,7 @@ function renderFiles() {
 let scanning = false;
 
 function renderScan() {
-  $("scan").disabled = $("scan-more").disabled = $("arrange").disabled = scanning || printing;
+  $("scan").disabled = $("scan-more").disabled = $("arrange").disabled = $("edit").disabled = scanning || printing;
   $("scan").textContent = scanning ? "Skanuję…" : files.length && !home ? "Nowy skan" : "Rozpocznij skanowanie";
   $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
 }
@@ -217,11 +218,10 @@ async function scan(target) {
     const saved = await waitForScan(id);
     let entry = files.find((f) => f.id === saved.id);
     if (!entry) {
-      entry = { key: nextKey++, name: saved.name, state: "ready", id: saved.id, scan: true };
+      entry = { key: nextKey++, state: "ready" };
       files.push(entry);
     }
-    entry.version = saved.version;
-    entry.pages = entry.page = saved.pages; // od razu pokazujemy nową stronę
+    Object.assign(entry, serverData(saved), { page: saved.pages }); // od razu pokazujemy nową stronę
     activeKey = entry.key;
     if (visits === homeVisits) home = false; // kto w trakcie wyszedł na stronę główną, zostaje na niej
   } catch (error) {
@@ -360,7 +360,7 @@ async function saveOrder() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ order: currentOrder(), total: orderFile.pages }),
     });
-    Object.assign(orderFile, { pages: saved.pages, version: saved.version, page: 1 });
+    Object.assign(orderFile, serverData(saved), { page: 1 });
     form.pages.value = ""; // stary zakres wskazywałby inne strony
     $("order-dialog").close();
     renderFiles();
@@ -459,6 +459,192 @@ $("order-cancel").onclick = () => $("order-dialog").close();
 $("order-save").onclick = saveOrder;
 $("arrange").onclick = openOrder;
 
+/* ---------- obrót i kadr ---------- */
+
+const FULL = [0, 0, 1, 1];
+const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const cropBox = $("crop-box");
+let editor = null; // {file, page, edits: {numer: {rotate, crop}}, image, width, height, view}
+
+/** Obraca prostokąt (ułamki strony) o wielokrotność 90° w prawo. */
+function turnRect([x0, y0, x1, y1], degrees) {
+  let rect = [x0, y0, x1, y1];
+  for (let i = 0; i < degrees; i += 90) rect = [1 - rect[3], rect[0], 1 - rect[1], rect[2]];
+  return rect;
+}
+
+const pageEdit = () => editor.edits[editor.page] ?? { rotate: 0, crop: null };
+
+function setPageEdit(rotate, view) {
+  const crop = turnRect(view, (360 - rotate) % 360).map((v) => Math.min(1, Math.max(0, Math.round(v * 1e5) / 1e5)));
+  const whole = crop[0] <= 0.002 && crop[1] <= 0.002 && crop[2] >= 0.998 && crop[3] >= 0.998;
+  editor.edits[editor.page] = { rotate, crop: whole ? null : crop };
+}
+
+for (const side of HANDLES) {
+  const handle = el("i");
+  handle.dataset.side = side;
+  handle.style.left = side.includes("w") ? "0" : side.includes("e") ? "100%" : "50%";
+  handle.style.top = side.includes("n") ? "0" : side.includes("s") ? "100%" : "50%";
+  handle.style.cursor = `${side}-resize`;
+  cropBox.append(handle);
+}
+
+function openEditor() {
+  const file = active();
+  let page = file.page;
+  if (form.per_sheet.value !== "1") {
+    const { list, index } = sheets();
+    page = list[index].find((item) => item.file === file)?.page ?? page;
+  }
+  editor = { file, page, edits: structuredClone(file.edits ?? {}) };
+  $("edit-error").hidden = true;
+  $("edit-save").disabled = false;
+  $("edit-pager").hidden = $("edit-all").hidden = file.pages < 2;
+  $("edit-dialog").showModal();
+  loadEditorPage();
+}
+
+function loadEditorPage() {
+  const { file, page } = editor;
+  $("edit-page").textContent = `${page} z ${file.pages}`;
+  $("edit-prev").disabled = page <= 1;
+  $("edit-next").disabled = page >= file.pages;
+  $("crop-page").hidden = true;
+  $("crop-text").textContent = "Wczytuję stronę…";
+  const image = new Image();
+  editor.image = null;
+  image.onload = () => {
+    if (editor?.file !== file || editor.page !== page) return; // w międzyczasie zmieniono stronę
+    editor.image = image;
+    $("crop-text").textContent = "";
+    drawEditor();
+  };
+  image.onerror = () => { if (editor?.page === page) $("crop-text").textContent = "Nie udało się wczytać strony."; };
+  image.src = `/api/files/${file.id}/original/${page}?v=${file.version}`;
+}
+
+function drawEditor() {
+  if (!editor?.image) return;
+  const { image } = editor;
+  const { rotate, crop } = pageEdit();
+  const sideways = rotate % 180 !== 0;
+  const [w, h] = sideways ? [image.height, image.width] : [image.width, image.height];
+  const stage = $("crop-stage");
+  const margin = 48; // miejsce na uchwyty przy krawędziach
+  const fit = Math.min((stage.clientWidth - margin) / w, (stage.clientHeight - margin) / h);
+  editor.width = w * fit;
+  editor.height = h * fit;
+  const canvas = $("crop-canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.style.width = `${editor.width}px`;
+  canvas.style.height = `${editor.height}px`;
+  const context = canvas.getContext("2d");
+  context.translate(w / 2, h / 2);
+  context.rotate((rotate * Math.PI) / 180);
+  context.drawImage(image, -image.width / 2, -image.height / 2);
+  editor.view = turnRect(crop ?? FULL, rotate);
+  $("crop-page").hidden = false;
+  drawCrop();
+}
+
+function drawCrop() {
+  const [x0, y0, x1, y1] = editor.view;
+  Object.assign(cropBox.style, {
+    left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%`,
+  });
+  const { rotate, crop } = pageEdit();
+  $("edit-reset").disabled = !rotate && !crop;
+}
+
+/** Zmienia kadr `start` o (dx, dy) w ułamkach strony: cały albo wskazane boki. */
+function changeCrop(start, side, dx, dy) {
+  let [x0, y0, x1, y1] = start;
+  const minX = Math.min(x1 - x0, Math.max(0.03, 32 / editor.width));
+  const minY = Math.min(y1 - y0, Math.max(0.03, 32 / editor.height));
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+  if (!side) {
+    dx = clamp(dx, -x0, 1 - x1);
+    dy = clamp(dy, -y0, 1 - y1);
+    [x0, y0, x1, y1] = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+  }
+  if (side.includes("w")) x0 = clamp(x0 + dx, 0, x1 - minX);
+  if (side.includes("e")) x1 = clamp(x1 + dx, x0 + minX, 1);
+  if (side.includes("n")) y0 = clamp(y0 + dy, 0, y1 - minY);
+  if (side.includes("s")) y1 = clamp(y1 + dy, y0 + minY, 1);
+  editor.view = [x0, y0, x1, y1];
+  setPageEdit(pageEdit().rotate, editor.view);
+  drawCrop();
+}
+
+function rotatePage(degrees) {
+  if (!editor.image) return;
+  const { rotate } = pageEdit();
+  setPageEdit((rotate + degrees) % 360, turnRect(editor.view, degrees));
+  drawEditor();
+}
+
+function turnEditor(step) {
+  editor.page += step;
+  loadEditorPage();
+}
+
+async function saveEdits() {
+  const { file, edits } = editor;
+  $("edit-save").disabled = true;
+  try {
+    const { file: saved } = await api(`/api/files/${file.id}/edits`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ edits, version: file.version }),
+    });
+    Object.assign(file, serverData(saved), { page: editor?.page ?? file.page });
+    $("edit-dialog").close();
+    renderFiles();
+    refreshScans();
+  } catch (error) {
+    $("edit-error").textContent = error.message;
+    $("edit-error").hidden = false;
+    $("edit-save").disabled = false;
+  }
+}
+
+let cropDrag = null;
+cropBox.onpointerdown = (event) => {
+  if (cropDrag || event.button !== 0) return;
+  cropDrag = { id: event.pointerId, side: event.target.dataset.side ?? "", x: event.clientX, y: event.clientY, start: editor.view };
+  cropBox.setPointerCapture(event.pointerId);
+};
+cropBox.onpointermove = (event) => {
+  if (event.pointerId !== cropDrag?.id) return;
+  changeCrop(cropDrag.start, cropDrag.side, (event.clientX - cropDrag.x) / editor.width, (event.clientY - cropDrag.y) / editor.height);
+};
+cropBox.onpointerup = cropBox.onpointercancel = (event) => { if (event.pointerId === cropDrag?.id) cropDrag = null; };
+cropBox.onkeydown = (event) => {
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!move) return;
+  event.preventDefault();
+  // Shift zmienia rozmiar prawym dolnym rogiem.
+  changeCrop(editor.view, event.shiftKey ? "se" : "", move[0] * 0.01, move[1] * 0.01);
+};
+$("edit").onclick = openEditor;
+$("edit-prev").onclick = () => turnEditor(-1);
+$("edit-next").onclick = () => turnEditor(1);
+$("rotate-left").onclick = () => rotatePage(270);
+$("rotate-right").onclick = () => rotatePage(90);
+$("edit-reset").onclick = () => { delete editor.edits[editor.page]; drawEditor(); };
+$("edit-all").onclick = () => {
+  const edit = pageEdit();
+  for (let page = 1; page <= editor.file.pages; page += 1) editor.edits[page] = structuredClone(edit);
+  $("edit-all").textContent = "Ustawiono wszystkie";
+  setTimeout(() => { $("edit-all").textContent = "Tak samo wszystkie strony"; }, 1500);
+};
+$("edit-cancel").onclick = () => $("edit-dialog").close();
+$("edit-save").onclick = saveEdits;
+$("edit-dialog").onclose = () => { editor = null; cropDrag = null; };
+addEventListener("resize", drawEditor);
+
 /* ---------- ustawienia i podgląd ---------- */
 
 function layout() {
@@ -466,7 +652,35 @@ function layout() {
   return {
     scale: size === "custom" ? $("scale").value : size,
     orientation: form.orientation.value,
+    per_sheet: form.per_sheet.value,
   };
+}
+
+/** Numery stron z pola „1-3, 5”. Przy niepełnym wpisie pokazujemy cały dokument. */
+function chosenPages(file) {
+  const all = Array.from({ length: file.pages }, (_, i) => i + 1);
+  const text = $("pages-field").hidden ? "" : form.pages.value.trim();
+  if (!text) return all;
+  const chosen = new Set();
+  for (const part of text.split(",")) {
+    const match = /^\s*(\d+)\s*(?:[-–]\s*(\d+)\s*)?$/.exec(part);
+    const first = Number(match?.[1]);
+    const last = Number(match?.[2] ?? first);
+    if (!match || first < 1 || last < first || last > file.pages) return all;
+    for (let page = first; page <= last; page += 1) chosen.add(page);
+  }
+  return all.filter((page) => chosen.has(page));
+}
+
+/** Kartki z kilkoma stronami. Pliki trafiają na nie jeden po drugim. */
+function sheets() {
+  const size = Number(form.per_sheet.value);
+  const items = files.filter((f) => f.state === "ready").flatMap((file) => chosenPages(file).map((page) => ({ file, page })));
+  const list = [];
+  for (let i = 0; i < items.length; i += size) list.push(items.slice(i, i + size));
+  const here = (item) => item.file.key === activeKey;
+  const exact = list.findIndex((sheet) => sheet.some((item) => here(item) && item.page >= active().page));
+  return { list, index: Math.max(0, exact < 0 ? list.findIndex((sheet) => sheet.some(here)) : exact) };
 }
 
 function renderPreview() {
@@ -475,7 +689,9 @@ function renderPreview() {
   const sheet = $("sheet");
   const text = $("stage-text");
   stage.classList.toggle("gray", form.color.value === "gray");
-  $("scale-field").hidden = form.size.value !== "custom";
+  const shared = form.per_sheet.value !== "1";
+  $("size-field").hidden = shared; // na wspólnej kartce strony zawsze wypełniają swoje miejsce
+  $("scale-field").hidden = shared || form.size.value !== "custom";
   $("pager").hidden = !(file?.pages > 1);
   $("file-actions").hidden = file?.state !== "ready";
   $("scan-more").hidden = $("rename").hidden = !file?.scan;
@@ -490,12 +706,25 @@ function renderPreview() {
     text.textContent = file.state === "loading" ? "Przygotowuję plik…" : file.error;
     return;
   }
-  $("page-label").textContent = `${file.page} z ${file.pages}`;
-  $("prev").disabled = file.page <= 1;
-  $("next").disabled = file.page >= file.pages;
-  if (!$("scale").checkValidity()) return;
-
-  const url = `/api/files/${file.id}/preview/${file.page}?${new URLSearchParams({ ...layout(), v: file.version })}`;
+  let url;
+  if (shared) {
+    const { list, index } = sheets();
+    const items = list[index];
+    $("pager").hidden = list.length < 2;
+    $("page-label").textContent = `Kartka ${index + 1} z ${list.length}`;
+    $("prev").disabled = index === 0;
+    $("next").disabled = index === list.length - 1;
+    url = `/api/sheet?${new URLSearchParams({
+      per_sheet: form.per_sheet.value, orientation: form.orientation.value,
+      items: items.map((item) => `${item.file.id}:${item.page}`).join(), v: items.map((item) => item.file.version).join(),
+    })}`;
+  } else {
+    $("page-label").textContent = `${file.page} z ${file.pages}`;
+    $("prev").disabled = file.page <= 1;
+    $("next").disabled = file.page >= file.pages;
+    if (!$("scale").checkValidity()) return;
+    url = `/api/files/${file.id}/preview/${file.page}?${new URLSearchParams({ ...layout(), v: file.version })}`;
+  }
   if (sheet.getAttribute("src") === url) return;
   text.textContent = sheet.hidden ? "Wczytuję podgląd…" : "";
   stage.classList.add("loading");
@@ -518,6 +747,15 @@ $("sheet").onerror = () => {
 function turn(step) {
   const file = active();
   if (!file?.pages) return;
+  if (form.per_sheet.value !== "1") {
+    const { list, index } = sheets();
+    const first = list[index + step]?.[0];
+    if (!first) return;
+    first.file.page = first.page;
+    activeKey = first.file.key;
+    renderFiles();
+    return;
+  }
   file.page = Math.min(file.pages, Math.max(1, file.page + step));
   renderPreview();
 }
@@ -563,22 +801,24 @@ form.onsubmit = async (event) => {
   renderFiles();
   const errors = [];
   let sent = 0;
-  for (const file of queue) {
+  // Kilka stron na kartce: wszystkie pliki idą razem, żeby mogły dzielić kartki.
+  const batches = settings.per_sheet === "1" ? queue.map((file) => [file]) : [queue];
+  for (const batch of batches) {
     try {
       await api("/api/print", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...settings, id: file.id }),
+        body: JSON.stringify({ ...settings, ids: batch.map((file) => file.id) }),
       });
-      sent += 1;
-      files = files.filter((f) => f !== file); // zostają tylko pliki, których nie wysłano
+      sent += batch.length;
+      files = files.filter((f) => !batch.includes(f)); // zostają tylko pliki, których nie wysłano
     } catch (error) {
-      errors.push(queue.length > 1 ? `${file.name}: ${error.message}` : error.message);
+      errors.push(batches.length > 1 ? `${batch[0].name}: ${error.message}` : error.message);
     }
   }
   printing = false;
   if (!active()) activeKey = files[0]?.key ?? null;
-  if (!files.length) { form.copies.value = 1; form.pages.value = ""; }
+  if (!files.length) { form.copies.value = 1; form.pages.value = ""; form.per_sheet.value = "1"; }
   renderFiles();
   if (errors.length) notify(errors.join("\n"));
   else notify(sent > 1 ? `Wysłano do drukarki: ${sent} ${plural(sent, "plik", "pliki", "plików")}.` : "Wysłano do drukarki.", true);
@@ -656,7 +896,7 @@ async function refreshHistory() {
       const again = el("button", "", "Ponownie");
       again.type = "button";
       again.setAttribute("aria-label", `Drukuj ponownie ${entry.name}`);
-      again.onclick = () => reopen(entry.file_id);
+      again.onclick = async () => { for (const id of entry.file_ids) await reopen(id); };
       item.append(again);
     }
     return item;

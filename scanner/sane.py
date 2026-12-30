@@ -4,11 +4,13 @@ import shutil
 import subprocess
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
+from converters import parse_edits
 from storage import create_document, discard_document, list_scans, load_document
 from webprint.config import SCANNER_DEVICE
 
@@ -56,13 +58,34 @@ def start_scan(data, doc=None):
     return job_id
 
 
-def arrange_pages(doc_id, order, total):
-    """Układa strony skanu według listy starych numerów. Pominięte strony są usuwane."""
-    with _lock:  # w tym czasie nie może zacząć się doskanowywanie
+@contextmanager
+def changing(doc_id):
+    """Daje dokument do zmiany stron. W tym czasie nic innego go nie zmienia ani nie doskanowuje."""
+    with _lock:
         if _job["state"] == "scanning" and _job.get("target") == doc_id:
             raise ScanError("Poczekaj, aż skończy się skanowanie tego dokumentu.")
         doc = load_document(doc_id)
-        if doc is None or doc.pages != total:
+        if doc is None:
+            raise ScanError("Tego pliku nie ma już na serwerze.")
+        yield doc
+
+
+def edit_pages(doc_id, edits, version):
+    """Zapisuje obrót i kadr stron. Zastępuje poprzednie ustawienia całego dokumentu."""
+    with changing(doc_id) as doc:
+        if doc.version != version:
+            raise ScanError("Ten plik zmienił się w międzyczasie. Otwórz go ponownie.")
+        doc.edits = parse_edits(edits, doc.pages)
+        doc.version += 1
+        doc.save()
+        doc.drop_previews()
+        return doc.public()
+
+
+def arrange_pages(doc_id, order, total):
+    """Układa strony skanu według listy starych numerów. Pominięte strony są usuwane."""
+    with changing(doc_id) as doc:
+        if doc.pages != total:
             raise ScanError("Ten skan zmienił się w międzyczasie. Otwórz go ponownie.")
         valid = isinstance(order, list) and order and all(type(n) is int for n in order)
         if not valid or len(set(order)) != len(order) or not set(order) <= set(range(1, total + 1)):
@@ -75,10 +98,10 @@ def arrange_pages(doc_id, order, total):
         writer.write(merged)
         merged.replace(doc.pdf)
         doc.pages = len(order)
+        doc.edits = {str(new): doc.edits[str(old)] for new, old in enumerate(order, 1) if str(old) in doc.edits}
         doc.version += 1
         doc.save()
-        for preview in doc.dir.glob("preview-*.png"):
-            preview.unlink(missing_ok=True)
+        doc.drop_previews()
         return doc.public()
 
 

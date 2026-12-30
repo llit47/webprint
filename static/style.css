@@ -168,7 +168,20 @@ dialog.wide { width: min(760px, calc(100vw - 24px)); }
 .page.lifted { opacity: .3; outline: 2px dashed var(--accent); }
 .page.ghost { position: fixed; z-index: 1; margin: 0; pointer-events: none; cursor: grabbing; transform: scale(1.06) rotate(1.5deg); box-shadow: 0 10px 30px rgb(0 0 0 / .45); list-style: none; }
 
+.edit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.edit-head h2, .edit-head .pager { margin: 0; }
+.crop-stage { display: grid; place-items: center; height: min(56dvh, 560px); min-height: 160px; margin-top: 12px; border-radius: 14px; background: var(--sunken); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.crop-stage > * { grid-area: 1 / 1; }
+.crop-page { position: relative; }
+.crop-page canvas { display: block; background: #fff; }
+.crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 2000px rgb(0 0 0 / .5); cursor: move; touch-action: none; }
+.crop-box i { position: absolute; width: 40px; height: 40px; margin: -20px; display: grid; place-items: center; touch-action: none; }
+.crop-box i::before { content: ""; width: 16px; height: 16px; border: 2px solid #fff; border-radius: 50%; background: #1d5fd1; box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+.edit-tools svg { width: 20px; height: 20px; margin-right: 8px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
 @media (max-width: 760px) {
+  .edit-tools > * { flex: 1 1 40%; justify-content: center; padding: 8px 10px; }
+  .crop-stage { height: 46dvh; }
   .order { padding: 16px; }
   #order-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
   .tiles { gap: 12px; }

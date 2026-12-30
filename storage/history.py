@@ -19,11 +19,11 @@ def load_history():
         return []
 
 
-def add_history(doc, job):
+def add_history(docs, name, job):
     entry = {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "name": doc.name,
-        "file_id": doc.id,
+        "name": name,
+        "file_ids": [doc.id for doc in docs],
         "job": job,
     }
     with _lock:
@@ -48,5 +48,6 @@ def history_with_status():
     for entry in entries:
         job = entry.get("job")
         entry["status"] = finished.get(job) or ("active" if job in active else "unknown")
-        entry["available"] = load_document(entry.get("file_id", "")) is not None
+        entry.setdefault("file_ids", [entry.pop("file_id", "")])  # wpisy ze starszej wersji
+        entry["available"] = all(load_document(doc_id) for doc_id in entry["file_ids"])
     return entries

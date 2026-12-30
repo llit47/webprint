@@ -66,6 +66,7 @@
       </div>
       <div class="file-actions" id="file-actions" hidden>
         <button type="button" id="scan-more">Doskanuj stronę</button>
+        <button type="button" id="edit">Obróć / przytnij</button>
         <button type="button" id="arrange">Zmień kolejność</button>
         <button type="button" id="rename">Zmień nazwę</button>
         <a id="download" download>Pobierz PDF</a>
@@ -99,6 +100,15 @@
         </div>
       </fieldset>
 
+      <fieldset class="field">
+        <legend>Stron na jednej kartce</legend>
+        <div class="segments">
+          <label><input type="radio" name="per_sheet" value="1" checked><span>1</span></label>
+          <label><input type="radio" name="per_sheet" value="2"><span>2</span></label>
+          <label><input type="radio" name="per_sheet" value="4"><span>4</span></label>
+        </div>
+      </fieldset>
+
       <div class="field" id="pages-field">
         <label for="pages">Strony</label>
         <input id="pages" name="pages" type="text" placeholder="Wszystkie, albo np. 1-3, 5" autocomplete="off">
@@ -106,7 +116,7 @@
 
       <details class="field">
         <summary>Rozmiar i jakość</summary>
-        <div class="field">
+        <div class="field" id="size-field">
           <label for="size">Rozmiar na kartce</label>
           <select id="size" name="size">
             <option value="fit">Dopasuj do strony</option>
@@ -165,6 +175,37 @@
     <div class="dialog-actions">
       <button type="button" id="order-cancel" class="secondary">Anuluj</button>
       <button type="button" id="order-save" class="primary">Zapisz</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="edit-dialog" class="wide" aria-labelledby="edit-title">
+  <div class="order">
+    <div class="edit-head">
+      <h2 id="edit-title">Obróć i przytnij</h2>
+      <div class="pager" id="edit-pager">
+        <button type="button" id="edit-prev" aria-label="Poprzednia strona">‹</button>
+        <span id="edit-page" aria-live="polite"></span>
+        <button type="button" id="edit-next" aria-label="Następna strona">›</button>
+      </div>
+    </div>
+    <div class="crop-stage" id="crop-stage">
+      <div class="crop-page" id="crop-page">
+        <canvas id="crop-canvas"></canvas>
+        <div class="crop-box" id="crop-box" tabindex="0" role="group" aria-label="Kadr. Strzałki przesuwają."></div>
+      </div>
+      <p id="crop-text"></p>
+    </div>
+    <div class="file-actions edit-tools">
+      <button type="button" id="rotate-left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5M4.6 9A8 8 0 1 1 4 13"/></svg>W lewo</button>
+      <button type="button" id="rotate-right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v5h-5M19.4 9A8 8 0 1 0 20 13"/></svg>W prawo</button>
+      <button type="button" id="edit-reset">Cofnij zmiany strony</button>
+      <button type="button" id="edit-all">Tak samo wszystkie strony</button>
+    </div>
+    <p id="edit-error" class="notice" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="edit-cancel" class="secondary">Anuluj</button>
+      <button type="button" id="edit-save" class="primary">Zapisz</button>
     </div>
   </div>
 </dialog>

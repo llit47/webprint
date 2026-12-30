@@ -356,3 +356,133 @@ def test_arrange_scan_pages(client, fake_scanner):
     assert (more["pages"], more["version"]) == (3, 2)
     uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842), (595, 842)))
     assert client.put(f"/api/files/{uploaded}/pages", json={"order": [2, 1], "total": 2}).status_code == 404
+
+
+def quarters(size=(400, 200)):
+    """Obraz z innym kolorem w każdej ćwiartce: czerwony, zielony / niebieski, żółty."""
+    image = Image.new("RGB", size)
+    w, h = size[0] // 2, size[1] // 2
+    for x, y, color in ((0, 0, "red"), (w, 0, "lime"), (0, h, "blue"), (w, h, "yellow")):
+        image.paste(color, (x, y, x + w, y + h))
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
+def colors(png, *points):
+    """Nazwy kolorów w punktach podanych jako ułamki obrazu."""
+    names = {(1, 0, 0): "red", (0, 1, 0): "lime", (0, 0, 1): "blue", (1, 1, 0): "yellow", (1, 1, 1): "white"}
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    picked = [image.getpixel((int(x * image.width), int(y * image.height))) for x, y in points]
+    return [names.get(tuple(round(c / 255) for c in p), p) for p in picked]
+
+
+def rasterize(pdf):
+    return subprocess.run(["pdftoppm", "-png", "-singlefile", "-r", "50", str(pdf)], capture_output=True, check=True).stdout
+
+
+def test_rotate_and_crop(client, fake_cups, tmp_path):
+    doc = uploaded_id(client, "a.png", quarters())
+    url = f"/api/files/{doc}"
+    corners = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)]
+    saved = client.put(f"{url}/edits", json={"edits": {"1": {"rotate": 90}}, "version": 0}).json["file"]
+    assert (saved["version"], saved["edits"]) == (1, {"1": {"rotate": 90, "crop": None}})
+
+    def download():
+        target = tmp_path / "d.pdf"
+        target.write_bytes(client.get(f"{url}/pdf").data)
+        return rasterize(target)
+
+    turned = ["blue", "red", "yellow", "lime"]
+    assert colors(download(), *corners) == turned
+    # Obrócona strona jest pionowa, więc auto daje pionową kartkę, tak samo na papierze.
+    client.post("/api/print", json={"ids": [doc]})
+    for png in (client.get(f"{url}/preview/1").data, rasterize(fake_cups.sheets)):
+        image = Image.open(io.BytesIO(png))
+        assert image.height > image.width
+        assert colors(png, (0.25, 0.1), (0.75, 0.1), (0.25, 0.9), (0.75, 0.9)) == turned
+    # Kadr liczy się od nieobróconej strony: prawa połowa to zielony nad żółtym.
+    crop = {"1": {"rotate": 90, "crop": [0.5, 0, 1, 1]}}
+    assert client.put(f"{url}/edits", json={"edits": crop, "version": 1}).status_code == 200
+    assert colors(download(), *corners) == ["yellow", "lime", "yellow", "lime"]
+    client.post("/api/print", json={"ids": [doc]})
+    assert colors(rasterize(fake_cups.sheets), (0.5, 0.05), (0.25, 0.5), (0.75, 0.5)) == ["white", "yellow", "lime"]
+    # Oryginał zostaje, więc wszystko da się cofnąć.
+    assert colors(client.get(f"{url}/original/1").data, *corners) == ["red", "lime", "blue", "yellow"]
+    assert client.put(f"{url}/edits", json={"edits": {}, "version": 2}).json["file"]["edits"] == {}
+    assert colors(download(), *corners) == ["red", "lime", "blue", "yellow"]
+
+
+@pytest.mark.parametrize("edits", [
+    None, [], {"0": {}}, {"2": {}}, {"x": {}}, {"1": 5}, {"1": {"rotate": 45}}, {"1": {"rotate": True}},
+    {"1": {"crop": [0, 0, 1]}}, {"1": {"crop": [0.5, 0, 0.5, 1]}}, {"1": {"crop": [-1, 0, 1, 1]}},
+    {"1": {"crop": [0, 0, 1, "1"]}}, {"1": {"crop": [0, 0, float("nan"), 1]}},
+])
+def test_bad_edits(client, edits):
+    doc = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    assert client.put(f"/api/files/{doc}/edits", json={"edits": edits, "version": 0}).status_code == 422
+    assert client.put(f"/api/files/{doc}/edits", json={"edits": {}, "version": 7}).status_code == 409
+    assert client.get(f"/api/files/{doc}").json["file"]["version"] == 0
+
+
+def test_edits_follow_reordered_pages(client, fake_scanner):
+    doc = scan(client)["file"]["id"]
+    scan(client, append=doc)
+    scan(client, append=doc)
+    client.put(f"/api/files/{doc}/edits", json={"edits": {"1": {"rotate": 90}, "3": {"rotate": 180}}, "version": 0})
+    saved = client.put(f"/api/files/{doc}/pages", json={"order": [3, 2], "total": 3}).json["file"]
+    assert saved["edits"] == {"1": {"rotate": 180, "crop": None}}
+    assert scan(client, append=doc)["file"]["edits"] == saved["edits"]
+
+
+@pytest.mark.parametrize("per_sheet, size, places", [
+    # (szerokość i wysokość strony, środki kolejnych stron na kartce)
+    (2, (400, 600), [(0.25, 0.5), (0.75, 0.5)]),
+    (2, (600, 400), [(0.5, 0.25), (0.5, 0.75)]),
+    (4, (400, 600), [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]),
+])
+def test_pages_share_a_sheet(client, fake_cups, per_sheet, size, places):
+    names = ["red", "lime", "blue", "yellow", "red"][:per_sheet + 1]
+    docs = []
+    for color in names:
+        out = io.BytesIO()
+        Image.new("RGB", size, color).save(out, "PNG")
+        docs.append(uploaded_id(client, f"{color}.png", out.getvalue()))
+    items = ",".join(f"{doc}:1" for doc in docs[:per_sheet])
+    preview = client.get(f"/api/sheet?per_sheet={per_sheet}&items={items}").data
+    assert colors(preview, *places) == names[:per_sheet]
+    assert client.post("/api/print", json={"ids": docs, "per_sheet": per_sheet}).json["ok"]
+    assert len(PdfReader(fake_cups.sheets).pages) == 2
+    printed = Image.open(io.BytesIO(rasterize(fake_cups.sheets)))
+    assert printed.height > printed.width
+    shown = Image.open(io.BytesIO(preview))
+    if shown.width > shown.height:
+        printed = printed.rotate(-90, expand=True)
+    out = io.BytesIO()
+    printed.save(out, "PNG")
+    assert colors(out.getvalue(), *places) == names[:per_sheet]
+    entry = client.get("/api/history").json[0]
+    assert entry["file_ids"] == docs and entry["available"]
+
+
+def test_shared_sheet_limits(client, fake_cups):
+    doc = uploaded_id(client, "a.pdf", make_pdf(*[(595, 842)] * 5))
+    assert client.post("/api/print", json={"ids": [doc], "per_sheet": "2", "pages": "1-3"}).json["ok"]
+    assert len(PdfReader(fake_cups.sheets).pages) == 2
+    fake_cups.commands.clear()
+    for bad in ({"per_sheet": 5}, {"per_sheet": 3}, {"ids": []}, {"ids": "x"}, {"ids": [doc, "0" * 32]}, {"ids": [doc, doc], "pages": "1"}):
+        assert client.post("/api/print", json={"ids": [doc], **bad}).status_code >= 400
+    assert not any(command[0] == "lp" for command in fake_cups.commands)
+    for query in ("", f"items={doc}:6", f"items={doc}:1,{doc}:2", f"items={doc}:x&per_sheet=2"):
+        assert client.get(f"/api/sheet?{query}").status_code in (400, 404)
+
+
+def test_history_from_older_version(client, fake_cups):
+    import json
+
+    from storage import history
+
+    doc = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    history.HISTORY_FILE.write_text(json.dumps([{"time": "2026-12-30T08:00:00+00:00", "name": "a", "file_id": doc, "job": "brother-1"}]))
+    entry = client.get("/api/history").json[0]
+    assert (entry["file_ids"], entry["available"]) == ([doc], True)
