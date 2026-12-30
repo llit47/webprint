@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Drukowanie</title>
+<title>Drukarka</title>
 <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body data-max-mb="{{ max_mb }}">
 
 <header>
-  <h1>Drukowanie</h1>
+  <h1><a href="/" id="home" class="logo" title="Strona główna"><img src="{{ url_for('static', filename='icon.svg') }}" width="52" height="52" alt="Drukarka, strona główna"></a></h1>
   <div class="printer" id="printer" data-level="unknown">
     <div class="printer-state" role="status"><span class="dot"></span><span id="printer-text">Sprawdzam drukarkę…</span></div>
     <ul class="inks" id="inks" aria-label="Poziom tuszu"></ul>
@@ -24,11 +24,33 @@
   <input type="file" id="picker" class="visually-hidden" multiple tabindex="-1" aria-label="Wybierz pliki"
     accept=".pdf,image/*,.heic,.heif,.doc,.docx,.odt,.rtf,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.txt,.md,.log,.csv">
 
-  <button type="button" id="drop" class="drop">
-    <strong>Wybierz pliki do druku</strong>
-    <span>albo przeciągnij je tutaj</span>
-    <small>PDF, zdjęcia, Word, Excel, PowerPoint, tekst · do {{ max_mb }} MB</small>
-  </button>
+  <button type="button" id="resume" class="resume" hidden></button>
+
+  <div class="tiles" id="tiles">
+    <button type="button" id="drop" class="tile drop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z"/></svg>
+      <strong>Drukuj</strong>
+      <span class="hint">Przeciągnij pliki tutaj albo</span>
+      <span class="cta">Wybierz pliki</span>
+      <small>PDF, zdjęcia, Word, Excel, PowerPoint, tekst · do {{ max_mb }}&nbsp;MB</small>
+    </button>
+
+    <form id="scan-form" class="tile">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M3 12h18"/></svg>
+      <strong>Skanuj</strong>
+      <div class="scan-options">
+        <div class="segments" role="radiogroup" aria-label="Kolor skanu">
+          <label><input type="radio" name="mode" value="color" checked><span>Kolor</span></label>
+          <label><input type="radio" name="mode" value="gray"><span>Szary</span></label>
+        </div>
+        <div class="segments" role="radiogroup" aria-label="Jakość skanu">
+          <label><input type="radio" name="dpi" value="300" checked><span>Dokładny</span></label>
+          <label><input type="radio" name="dpi" value="200"><span>Mniejszy plik</span></label>
+        </div>
+      </div>
+      <button type="submit" id="scan" class="cta">Rozpocznij skanowanie</button>
+    </form>
+  </div>
 
   <div id="workspace" class="workspace" hidden>
     <section class="preview" aria-label="Podgląd">
@@ -41,6 +63,12 @@
         <button type="button" id="prev" aria-label="Poprzednia strona">‹</button>
         <span id="page-label" aria-live="polite"></span>
         <button type="button" id="next" aria-label="Następna strona">›</button>
+      </div>
+      <div class="file-actions" id="file-actions" hidden>
+        <button type="button" id="scan-more">Doskanuj stronę</button>
+        <button type="button" id="arrange">Zmień kolejność</button>
+        <button type="button" id="rename">Zmień nazwę</button>
+        <a id="download" download>Pobierz PDF</a>
       </div>
     </section>
 
@@ -105,11 +133,41 @@
     </form>
   </div>
 
+  <section class="history" id="scans-section" aria-labelledby="scans-title" hidden>
+    <h2 id="scans-title">Zapisane skany</h2>
+    <ul id="scans"></ul>
+  </section>
+
   <section class="history" aria-labelledby="history-title">
     <h2 id="history-title">Ostatnie wydruki</h2>
     <ul id="history"><li class="empty">Wczytuję…</li></ul>
   </section>
 </main>
+
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form method="dialog" id="dialog-form">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-text"></p>
+    <input id="dialog-input" type="text" maxlength="116" autocomplete="off" aria-labelledby="dialog-title">
+    <div class="dialog-actions">
+      <button type="button" id="dialog-cancel" class="secondary">Anuluj</button>
+      <button type="submit" id="dialog-ok" value="ok" class="primary"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="order-dialog" class="wide" aria-labelledby="order-title" aria-describedby="order-hint">
+  <div class="order">
+    <h2 id="order-title">Kolejność stron</h2>
+    <p id="order-hint"><span class="for-mouse">Przeciągnij stronę w nowe miejsce.</span><span class="for-touch">Przytrzymaj stronę i przeciągnij ją w nowe miejsce.</span></p>
+    <ol id="order-grid"></ol>
+    <p id="order-error" class="notice" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="order-cancel" class="secondary">Anuluj</button>
+      <button type="button" id="order-save" class="primary">Zapisz</button>
+    </div>
+  </div>
+</dialog>
 
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>

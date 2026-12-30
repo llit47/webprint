@@ -1,7 +1,9 @@
 """Testy z prawdziwą konwersją plików. Polecenia CUPS są podmienione: nic się nie drukuje."""
 import io
+import os
 import shutil
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -222,3 +224,135 @@ def test_status_names_lowest_ink(client, monkeypatch):
     printer = client.get("/api/status").json["printer"]
     assert (printer["level"], printer["message"]) == ("warning", "Kończy się tusz: żółty")
     assert [ink["level"] for ink in printer["supplies"]] == [21, 4]
+
+
+@pytest.fixture
+def fake_scanner(monkeypatch):
+    from scanner import sane
+
+    state = SimpleNamespace(error="", commands=[])
+
+    def run(command, **_options):
+        state.commands.append(command)
+        if not state.error:
+            size = (2480, 3508) if "300" in command else (827, 1169)
+            Image.new("RGB", size, "white").save(command[-1], "TIFF")
+        return subprocess.CompletedProcess(command, int(bool(state.error)), "", state.error)
+
+    monkeypatch.setattr(sane, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
+    return state
+
+
+def scan(client, **data):
+    response = client.post("/api/scans", json=data)
+    assert response.status_code == 202, response.json
+    for _ in range(100):
+        job = client.get(f"/api/scans/{response.json['id']}").json
+        if job["state"] != "scanning":
+            return job
+        time.sleep(0.05)
+    raise AssertionError("skan się nie skończył")
+
+
+def test_scan_pages_and_download(client, fake_scanner):
+    first = scan(client)["file"]
+    assert (first["pages"], first["scan"]) == (1, True)
+    second = scan(client, append=first["id"], mode="gray", dpi=100)["file"]
+    assert (second["id"], second["pages"]) == (first["id"], 2)
+    response = client.get(f"/api/files/{first['id']}/pdf")
+    assert "attachment" in response.headers["Content-Disposition"]
+    pages = PdfReader(io.BytesIO(response.data)).pages
+    assert len(pages) == 2
+    assert all(abs(float(page.mediabox.width) - 595) < 2 for page in pages)
+
+
+def test_scan_errors(client, fake_scanner):
+    good = scan(client)["file"]
+    fake_scanner.error = "scanimage: Device busy tajny szczegół"
+    job = scan(client, append=good["id"])
+    assert job["state"] == "failed" and "zajęta" in job["msg"] and "tajny" not in job["msg"]
+    assert client.get(f"/api/files/{good['id']}").json["file"]["pages"] == 1
+    fake_scanner.commands.clear()
+    assert client.post("/api/scans", json={"dpi": 9999}).status_code == 409
+    assert client.post("/api/scans", json={"mode": "x"}).status_code == 409
+    uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    assert client.post("/api/scans", json={"append": uploaded}).status_code == 404
+    assert fake_scanner.commands == []
+
+
+def test_scans_are_kept_until_deleted(client, fake_scanner):
+    from storage import uploads
+
+    kept = scan(client)["file"]
+    printed = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    for doc in (kept["id"], printed):
+        os.utime(uploads.FILES_DIR / doc, (0, 0))
+    uploads.remove_expired()
+    assert client.get(f"/api/files/{printed}").status_code == 404
+    assert kept["id"] in [d["id"] for d in client.get("/api/scans").json]
+    assert client.delete(f"/api/files/{kept['id']}").json["ok"]
+    assert kept["id"] not in [d["id"] for d in client.get("/api/scans").json]
+    assert client.get(f"/api/files/{kept['id']}/pdf").status_code == 404
+
+
+def test_scans_from_the_same_minute_have_different_names(client, fake_scanner, monkeypatch):
+    from datetime import datetime
+
+    class Clock:
+        now = staticmethod(lambda: datetime(2031, 5, 6, 7, 8))
+
+    monkeypatch.setattr("scanner.sane.datetime", Clock)
+    names = [scan(client)["file"]["name"] for _ in range(3)]
+    base = "Skan 2031-05-06 07.08"
+    assert names == [f"{base}.pdf", f"{base} (2).pdf", f"{base} (3).pdf"]
+
+
+def test_rename_scan(client, fake_scanner):
+    doc = scan(client)["file"]["id"]
+    renamed = client.patch(f"/api/files/{doc}", json={"name": " Umowa a/b\\c\n2026 "}).json["file"]
+    assert renamed["name"] == "Umowa a-b-c 2026.pdf"
+    for bad in ("", "  ", "x" * 121, 5):
+        assert client.patch(f"/api/files/{doc}", json={"name": bad}).status_code == 400
+    assert client.get("/api/scans").json[0]["name"] == renamed["name"]
+
+
+def test_document_is_protected_while_scanning(client, fake_scanner, monkeypatch):
+    from scanner import sane
+
+    doc = scan(client)["file"]["id"]
+    monkeypatch.setitem(sane._job, "state", "scanning")
+    monkeypatch.setitem(sane._job, "target", doc)
+    assert client.delete(f"/api/files/{doc}").status_code == 409
+    assert client.get(f"/api/files/{doc}").status_code == 200
+
+
+def test_arrange_scan_pages(client, fake_scanner):
+    from storage import load_document
+
+    doc_id = scan(client)["file"]["id"]
+    doc = load_document(doc_id)
+    writer = PdfWriter()
+    for width in (100, 200, 300):  # szerokość rozróżnia strony
+        writer.add_blank_page(width, 400)
+    writer.write(doc.pdf)
+    doc.pages = 3
+    doc.save()
+    url = f"/api/files/{doc_id}/pages"
+
+    def widths():
+        return [int(page.mediabox.width) for page in PdfReader(doc.pdf).pages]
+
+    before = client.get(f"/api/files/{doc_id}/preview/1?thumb=1").data
+    saved = client.put(url, json={"order": [3, 1, 2], "total": 3}).json["file"]
+    assert (saved["pages"], saved["version"], widths()) == (3, 1, [300, 100, 200])
+    assert client.get(f"/api/files/{doc_id}/preview/1?thumb=1").data.startswith(b"\x89PNG") and before
+    for bad in ([], [1, 1], [0, 1], [4], ["1"], [True], None, "12"):
+        assert client.put(url, json={"order": bad, "total": 3}).status_code == 409
+    assert client.put(url, json={"order": [1], "total": 2}).status_code == 409
+    assert widths() == [300, 100, 200]
+    assert client.put(url, json={"order": [2, 1], "total": 3}).json["file"]["pages"] == 2
+    assert widths() == [100, 300]
+    more = scan(client, append=doc_id)["file"]
+    assert (more["pages"], more["version"]) == (3, 2)
+    uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842), (595, 842)))
+    assert client.put(f"/api/files/{uploaded}/pages", json={"order": [2, 1], "total": 2}).status_code == 404
