@@ -15,7 +15,7 @@ MM = 72 / 25.4
 SHORT, LONG = 210 * MM, 297 * MM
 MARGIN = 3.5 * MM  # drukarka nie zadrukowuje 3 mm od krawędzi
 GAP = 5 * MM  # odstęp między stronami na wspólnej kartce
-GRIDS = {1: [(1, 1)], 2: [(1, 2), (2, 1)], 3: [(1, 3), (3, 1)], 4: [(2, 2)]}  # (kolumny, rzędy)
+GRIDS = {1: [(1, 1)], 2: [(1, 2), (2, 1)], 4: [(2, 2)]}  # (kolumny, rzędy)
 MIN_CROP = 0.02
 PREVIEW_DPI = 90
 THUMB_DPI = 32
@@ -37,8 +37,8 @@ def parse_layout(data):
     value = str(data.get("scale") or "fit")
     pages = str(data.get("pages") or "").strip()
     per_sheet = str(data.get("per_sheet") or "1")
-    if per_sheet not in ("1", "2", "3", "4"):
-        raise LayoutError("Na jednej kartce mieszczą się od 1 do 4 stron.")
+    if per_sheet not in ("1", "2", "4"):
+        raise LayoutError("Na jednej kartce mogą być 1, 2 albo 4 strony.")
     if value == "fit" or per_sheet != "1":
         return Layout(orientation=orientation, pages=pages, per_sheet=int(per_sheet))
     if not re.fullmatch(r"[0-9]{1,3}", value) or not 10 <= int(value) <= 400:

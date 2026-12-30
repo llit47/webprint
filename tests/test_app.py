@@ -439,7 +439,6 @@ def test_edits_follow_reordered_pages(client, fake_scanner):
     # (szerokość i wysokość strony, środki kolejnych stron na kartce)
     (2, (400, 600), [(0.25, 0.5), (0.75, 0.5)]),
     (2, (600, 400), [(0.5, 0.25), (0.5, 0.75)]),
-    (3, (600, 200), [(0.5, 0.17), (0.5, 0.5), (0.5, 0.83)]),
     (4, (400, 600), [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]),
 ])
 def test_pages_share_a_sheet(client, fake_cups, per_sheet, size, places):
@@ -471,7 +470,7 @@ def test_shared_sheet_limits(client, fake_cups):
     assert client.post("/api/print", json={"ids": [doc], "per_sheet": "2", "pages": "1-3"}).json["ok"]
     assert len(PdfReader(fake_cups.sheets).pages) == 2
     fake_cups.commands.clear()
-    for bad in ({"per_sheet": 5}, {"ids": []}, {"ids": "x"}, {"ids": [doc, "0" * 32]}, {"ids": [doc, doc], "pages": "1"}):
+    for bad in ({"per_sheet": 5}, {"per_sheet": 3}, {"ids": []}, {"ids": "x"}, {"ids": [doc, "0" * 32]}, {"ids": [doc, doc], "pages": "1"}):
         assert client.post("/api/print", json={"ids": [doc], **bad}).status_code >= 400
     assert not any(command[0] == "lp" for command in fake_cups.commands)
     for query in ("", f"items={doc}:6", f"items={doc}:1,{doc}:2", f"items={doc}:x&per_sheet=2"):
