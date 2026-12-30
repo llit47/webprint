@@ -4,7 +4,7 @@ import re
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from webprint.config import PRINTER_NAME
@@ -85,7 +85,11 @@ def build_print_command(path, title, options):
 def print_document(docs, name, layout, options):
     from converters import build_print_pdf
 
-    path = build_print_pdf(docs, layout)
+    return send_pdf(build_print_pdf(docs, layout), name, options)
+
+
+def send_pdf(path, name, options, keep=False):
+    """Wysyła gotowy PDF do kolejki. Zwraca numer zadania."""
     title = re.sub(r"[\x00-\x1f\x7f]", " ", name)[:120]
     try:
         result = _run(build_print_command(path, title, options), timeout=30)
@@ -96,12 +100,28 @@ def print_document(docs, name, layout, options):
             "System druku nie odpowiedział na czas. Sprawdź kolejkę, zanim spróbujesz ponownie."
         ) from error
     finally:
-        path.unlink(missing_ok=True)  # lp skopiował już plik do kolejki
+        if not keep:
+            path.unlink(missing_ok=True)  # lp skopiował już plik do kolejki
     if result.returncode != 0:
         log.error("lp: %s", result.stderr.strip())
         raise PrintError("System druku odrzucił zadanie. Szczegóły są w logach serwera.")
     match = re.search(r"request id is (\S+)", result.stdout)
     return match[1] if match else None
+
+
+def print_duplex(docs, name, layout, options):
+    """Drukuje przody kartek. Zwraca (zadanie, plik z tyłami); (…, None), gdy tyłów nie ma."""
+    from converters import build_duplex_pdfs
+
+    pdfs = build_duplex_pdfs(docs, layout, options.copies)
+    if pdfs is None:
+        return print_document(docs, name, layout, options), None
+    front, back = pdfs
+    try:
+        return send_pdf(front, name, replace(options, copies=1)), back
+    except PrintError:
+        back.unlink(missing_ok=True)
+        raise
 
 
 def queued_jobs():

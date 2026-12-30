@@ -168,6 +168,10 @@ dialog.wide { width: min(760px, calc(100vw - 24px)); }
 .page.lifted { opacity: .3; outline: 2px dashed var(--accent); }
 .page.ghost { position: fixed; z-index: 1; margin: 0; pointer-events: none; cursor: grabbing; transform: scale(1.06) rotate(1.5deg); box-shadow: 0 10px 30px rgb(0 0 0 / .45); list-style: none; }
 
+.field .hint { margin: 6px 0 0; color: var(--muted); font-size: .85rem; }
+.steps { margin: 12px 0; padding-left: 22px; }
+.steps li { margin-bottom: 8px; }
+.history button.next { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .edit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .edit-head h2, .edit-head .pager { margin: 0; }
 .crop-stage { display: grid; place-items: center; height: min(56dvh, 560px); min-height: 160px; margin-top: 12px; border-radius: 14px; background: var(--sunken); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }

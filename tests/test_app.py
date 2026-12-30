@@ -119,7 +119,7 @@ def test_print_options_reach_cups(client, fake_cups):
     response = client.post("/api/print", json={
         "id": doc, "copies": "2", "color": "gray", "quality": "high", "pages": "1-2, 5",
     })
-    assert response.json == {"ok": True, "job": "brother-1"}
+    assert response.json == {"ok": True, "job": "brother-1", "back": False}
     command = fake_cups.commands[0]
     assert command[command.index("-n") + 1] == "2"
     assert {"ColorModel=Gray", "cupsPrintQuality=High", "media=A4"} <= set(command)
@@ -486,3 +486,84 @@ def test_history_from_older_version(client, fake_cups):
     history.HISTORY_FILE.write_text(json.dumps([{"time": "2026-12-30T08:00:00+00:00", "name": "a", "file_id": doc, "job": "brother-1"}]))
     entry = client.get("/api/history").json[0]
     assert (entry["file_ids"], entry["available"]) == ([doc], True)
+
+
+def numbered_pdf(*sizes):
+    """Każda strona ma w lewym górnym rogu kwadrat w innym odcieniu czerwieni: 40, 80, 120…"""
+    pages = []
+    for number, size in enumerate(sizes, 1):
+        image = Image.new("RGB", size, "white")
+        image.paste((40 * number, 0, 0), (0, 0, size[0] // 4, size[1] // 4))
+        pages.append(image)
+    out = io.BytesIO()
+    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=72, quality=95)
+    return out.getvalue()
+
+
+def marks(pdf):
+    """[(numer strony, róg kartki)] dla kolejnych stron; None to pusta."""
+    found = []
+    for index in range(len(PdfReader(pdf).pages)):
+        png = subprocess.run(
+            ["pdftoppm", "-png", "-r", "40", "-f", str(index + 1), "-l", str(index + 1), str(pdf)],
+            capture_output=True, check=True,
+        ).stdout
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        w, h = image.size
+        spots = {"tl": (0.12, 0.1), "tr": (0.88, 0.1), "bl": (0.12, 0.9), "br": (0.88, 0.9)}
+        hit = None
+        for corner, (x, y) in spots.items():
+            red, green, _ = image.getpixel((int(x * w), int(y * h)))
+            if green < 60:
+                hit = (round(red / 40), corner)
+        found.append(hit)
+    return found
+
+
+UP, WIDE = (420, 594), (594, 420)
+
+
+@pytest.mark.parametrize("files, extra, fronts, backs", [
+    # Tyły idą od ostatniej kartki i do góry nogami, brakujący tył jest pusty.
+    ([[UP] * 3], {}, [(1, "tl"), (3, "tl")], [None, (2, "br")]),
+    ([[UP] * 4], {"copies": 2}, [(1, "tl"), (3, "tl")] * 2, [(4, "br"), (2, "br")] * 2),
+    ([[UP] * 4], {"pages": "2-3"}, [(2, "tl")], [(3, "br")]),
+    # Pozioma treść jest obrócona; po odwróceniu jak w książce ma górę po przeciwnej stronie kartki.
+    ([[WIDE] * 2], {}, [(1, "bl")], [(2, "bl")]),
+    # Dwa pojedyncze pliki to przód i tył jednej kartki, a dłuższy dokument zaczyna nową.
+    ([[UP], [UP]], {}, [(1, "tl")], [(1, "br")]),
+    ([[UP], [UP] * 2], {}, [(1, "tl"), (1, "tl")], [(2, "br"), None]),
+])
+def test_duplex(client, fake_cups, files, extra, fronts, backs):
+    ids = [uploaded_id(client, "a.pdf", numbered_pdf(*sizes)) for sizes in files]
+    sent = client.post("/api/print", json={"ids": ids, "duplex": True, "color": "gray", **extra}).json
+    assert sent["back"] is True
+    assert marks(fake_cups.sheets) == fronts
+    assert client.get("/api/history").json[0]["back"] == "ready"
+    assert client.post("/api/jobs/brother-1/back").json["ok"]
+    assert marks(fake_cups.sheets) == backs
+    command = [c for c in fake_cups.commands if c[0] == "lp"][-1]
+    assert "ColorModel=Gray" in command and command[command.index("-n") + 1] == "1"
+
+
+def test_duplex_back_is_sent_once_and_in_time(client, fake_cups, monkeypatch):
+    doc = uploaded_id(client, "a.pdf", make_pdf((595, 842), (595, 842)))
+    assert client.post("/api/print", json={"ids": [doc], "duplex": True}).json["back"]
+    prints = lambda: sum(command[0] == "lp" for command in fake_cups.commands)
+    with monkeypatch.context() as patch:
+        patch.setattr("printer.finished_jobs", dict)
+        patch.setattr("printer.queued_jobs", lambda: [{"id": "brother-1"}])
+        assert client.get("/api/history").json[0]["back"] == "waiting"
+        assert client.post("/api/jobs/brother-1/back").status_code == 409
+    fake_cups.fail = True
+    assert client.post("/api/jobs/brother-1/back").status_code == 502
+    fake_cups.fail = False
+    before = prints()
+    assert client.post("/api/jobs/brother-1/back").status_code == 200
+    assert client.post("/api/jobs/brother-1/back").status_code == 409
+    assert prints() == before + 1
+    assert client.get("/api/history").json[0]["back"] == "sent"
+    single = uploaded_id(client, "b.pdf", make_pdf((595, 842)))
+    assert client.post("/api/print", json={"ids": [single], "duplex": True}).json["back"] is False
+    long = uploaded_id(client, "c.pdf", make_pdf(*[(595, 842)] * 4))
+    assert client.post("/api/print", json={"ids": [long], "duplex": True, "copies": 51}).status_code == 422

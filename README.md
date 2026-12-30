@@ -9,6 +9,7 @@ Drukowanie przez przeglądarkę na domowej drukarce. Mała aplikacja Flask, któ
 - podgląd zgodny z wydrukiem: ten sam kod układa stronę na ekranie i na papierze
 - kopie, kolor, orientacja, zakres stron, skala, jakość
 - obracanie i kadrowanie stron, z możliwością cofnięcia. Kadr ukrywa resztę strony, ale jej nie wymazuje: w pobranym PDF da się ją odzyskać
+- ręczny druk dwustronny: najpierw przody kartek, potem podpowiedź, jak je przełożyć, i tyły
 - 2 lub 4 strony na jednej kartce, także z różnych plików
 - skanowanie do wielostronicowego PDF: do pobrania albo od razu do druku (ksero). Strony można przestawiać i usuwać. Skany zostają na serwerze, dopóki ich nie usuniesz
 - stan drukarki i poziom tuszu, historia, anulowanie, ponowny wydruk (pliki do druku są trzymane 24 godziny)

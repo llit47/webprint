@@ -2,6 +2,7 @@ from .errors import ConversionError, LayoutError
 from .layout import (
     Layout,
     build_download,
+    build_duplex_pdfs,
     build_print_pdf,
     parse_edits,
     parse_layout,
@@ -15,6 +16,7 @@ __all__ = [
     "Layout",
     "LayoutError",
     "build_download",
+    "build_duplex_pdfs",
     "build_print_pdf",
     "parse_edits",
     "parse_layout",

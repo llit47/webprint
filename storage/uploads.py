@@ -83,6 +83,8 @@ def remove_expired():
             doc = load_document(path.name)
             if doc and doc.scan:
                 doc.drop_previews()
+                for back in path.glob("back-*.pdf"):  # niedokończony druk dwustronny
+                    back.unlink(missing_ok=True)
             else:
                 shutil.rmtree(path, ignore_errors=True)
         except FileNotFoundError:

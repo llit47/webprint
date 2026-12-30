@@ -109,6 +109,15 @@
         </div>
       </fieldset>
 
+      <fieldset class="field" id="duplex-field">
+        <legend>Druk dwustronny</legend>
+        <div class="segments">
+          <label><input type="radio" name="duplex" value="" checked><span>Nie</span></label>
+          <label><input type="radio" name="duplex" value="1"><span>Tak</span></label>
+        </div>
+        <p class="hint" id="duplex-hint">W połowie przełożysz kartki w drukarce. Podpowiem, jak.</p>
+      </fieldset>
+
       <div class="field" id="pages-field">
         <label for="pages">Strony</label>
         <input id="pages" name="pages" type="text" placeholder="Wszystkie, albo np. 1-3, 5" autocomplete="off">
@@ -206,6 +215,23 @@
     <div class="dialog-actions">
       <button type="button" id="edit-cancel" class="secondary">Anuluj</button>
       <button type="button" id="edit-save" class="primary">Zapisz</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="duplex-dialog" aria-labelledby="duplex-title">
+  <div class="order">
+    <h2 id="duplex-title">Teraz druga strona</h2>
+    <ol class="steps">
+      <li>Poczekaj, aż wyjdą wszystkie kartki.</li>
+      <li>Wyjmij czysty papier z podajnika.</li>
+      <li>Włóż wydrukowane kartki do podajnika tak, jak wyszły: <strong>zadrukiem do góry</strong>. Nie odwracaj ich i nie obracaj, tylko wsuń prosto z powrotem.</li>
+    </ol>
+    <p id="duplex-state" role="status"></p>
+    <p id="duplex-error" class="notice" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="duplex-later" class="secondary">Później</button>
+      <button type="button" id="duplex-print" class="primary">Drukuj drugą stronę</button>
     </div>
   </div>
 </dialog>
