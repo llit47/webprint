@@ -151,7 +151,7 @@ def test_history_error_does_not_fail_print(client, fake_cups, monkeypatch):
 
 
 @pytest.mark.parametrize("bad", [
-    {"copies": "0"}, {"copies": "x"}, {"copies": 100}, {"color": "x"}, {"quality": "x"},
+    {"copies": "0"}, {"copies": "x"}, {"copies": 100}, {"color": "x"}, {"quality": "x"}, {"quality": "draft"},
     {"scale": "5"}, {"scale": "abc"}, {"orientation": "x"},
     {"pages": "2"}, {"pages": "0"}, {"pages": "a"}, {"pages": "1-"},
 ])

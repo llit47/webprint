@@ -192,7 +192,10 @@ const SAVED = ["color", "quality"];
 function restoreSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem("webprint") || "{}");
-    for (const name of SAVED) if (saved[name]) form[name].value = saved[name];
+    for (const name of SAVED) {
+      const known = [...form.querySelectorAll(`[name=${name}] option, input[name=${name}]`)].some((o) => o.value === saved[name]);
+      if (known) form[name].value = saved[name]; // zapisana opcja mogła zniknąć z interfejsu
+    }
   } catch { /* brak dostępu do pamięci przeglądarki: zostają domyślne */ }
 }
 function saveSettings() {

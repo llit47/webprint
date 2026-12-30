@@ -12,7 +12,8 @@ from webprint.config import PRINTER_NAME
 log = logging.getLogger(__name__)
 
 IPP_TEST = Path(__file__).with_name("printer-status.test")
-QUALITY = {"draft": "Draft", "normal": "Normal", "high": "High"}
+# Bez „Draft”: drukarka przez AirPrint zgłasza tylko jakość normalną i wysoką.
+QUALITY = {"normal": "Normal", "high": "High"}
 COLOR = {"color": "RGB", "gray": "Gray"}
 MAX_COPIES = 99
 STATUS_TTL = 15
