@@ -5,8 +5,14 @@ from werkzeug.exceptions import HTTPException
 
 from converters import ConversionError, LayoutError, parse_layout, prepare_upload, render_preview
 from printer import PrintError, cancel_job, get_status, parse_options, print_document
-from scanner import ScanError, scan_state, start_scan
-from storage import add_history, history_with_status, load_document
+from scanner import ScanError, is_scanning, scan_state, start_scan
+from storage import (
+    add_history,
+    discard_document,
+    history_with_status,
+    list_scans,
+    load_document,
+)
 
 from .config import MAX_UPLOAD_MB
 
@@ -58,6 +64,29 @@ def register_routes(app):
             return fail("Tego pliku nie ma już na serwerze.", 404)
         name = doc.name.rsplit(".", 1)[0] + ".pdf"
         return send_file(doc.pdf, as_attachment=True, download_name=name, max_age=0)
+
+    @app.route("/api/files/<doc_id>", methods=["PATCH", "DELETE"])
+    def api_change_file(doc_id):
+        doc = load_document(doc_id)
+        if doc is None:
+            return fail("Tego pliku nie ma już na serwerze.", 404)
+        if is_scanning(doc):
+            return fail("Poczekaj, aż skończy się skanowanie tego dokumentu.", 409)
+        if request.method == "DELETE":
+            discard_document(doc)
+            return jsonify({"ok": True})
+        data = request.get_json()
+        name = data.get("name") if isinstance(data, dict) else None
+        name = " ".join(name.replace("/", "-").replace("\\", "-").split()) if isinstance(name, str) else ""
+        if not name or len(name) > 120:
+            return fail("Nazwa musi mieć od 1 do 120 znaków.")
+        doc.name = name if name.lower().endswith(".pdf") else f"{name}.pdf"
+        doc.save()
+        return jsonify({"ok": True, "file": doc.public()})
+
+    @app.route("/api/scans")
+    def api_scans():
+        return jsonify([doc.public() for doc in list_scans()])
 
     @app.route("/api/scans", methods=["POST"])
     def api_scan():

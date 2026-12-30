@@ -1,5 +1,6 @@
 """Skanowanie przez SANE. Działa w tle, bo pośrednicy (np. Cloudflare) zrywają długie żądania."""
 import logging
+import shutil
 import subprocess
 import threading
 import uuid
@@ -16,6 +17,7 @@ log = logging.getLogger(__name__)
 MODES = {"color": "Color", "gray": "Gray"}
 RESOLUTIONS = (100, 200, 300)
 MAX_PAGES = 100
+MIN_FREE_BYTES = 300 * 1024 * 1024
 TIMEOUT = 180
 
 _lock = threading.Lock()
@@ -31,6 +33,12 @@ def scan_state(job_id):
         return dict(_job) if _job["id"] == job_id else None
 
 
+def is_scanning(doc):
+    """Czy do tego dokumentu właśnie dochodzi strona."""
+    with _lock:
+        return _job["state"] == "scanning" and _job.get("target") == doc.id
+
+
 def start_scan(data, doc=None):
     """Uruchamia skan. Z podanym dokumentem dokłada do niego kolejną stronę."""
     mode, dpi = data.get("mode") or "color", data.get("dpi") or 300
@@ -43,7 +51,7 @@ def start_scan(data, doc=None):
             raise ScanError("Skaner jest zajęty. Poczekaj na koniec poprzedniego skanu.")
         job_id = uuid.uuid4().hex
         _job.clear()
-        _job.update(id=job_id, state="scanning")
+        _job.update(id=job_id, state="scanning", target=doc.id if doc else None)
     threading.Thread(target=_work, args=(mode, dpi, doc), daemon=True).start()
     return job_id
 
@@ -88,6 +96,8 @@ def _scan_page(mode, dpi, doc):
         doc.scan = True
     raw, page, merged = (doc.dir / name for name in ("scan.tiff", "page.pdf", "merged.pdf"))
     try:
+        if shutil.disk_usage(doc.dir).free < MIN_FREE_BYTES:
+            raise ScanError("Na serwerze kończy się miejsce. Usuń niepotrzebne skany.")
         _acquire(mode, dpi, raw)
         with Image.open(raw) as image:
             image.save(page, "PDF", resolution=dpi, quality=85)

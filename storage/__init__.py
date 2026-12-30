@@ -1,5 +1,5 @@
 from .history import add_history, history_with_status, load_history
-from .uploads import Document, create_document, discard_document, load_document
+from .uploads import Document, create_document, discard_document, list_scans, load_document
 
 __all__ = [
     "Document",
@@ -7,6 +7,7 @@ __all__ = [
     "create_document",
     "discard_document",
     "history_with_status",
+    "list_scans",
     "load_document",
     "load_history",
 ]

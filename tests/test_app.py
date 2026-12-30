@@ -1,5 +1,6 @@
 """Testy z prawdziwą konwersją plików. Polecenia CUPS są podmienione: nic się nie drukuje."""
 import io
+import os
 import shutil
 import subprocess
 import time
@@ -277,3 +278,37 @@ def test_scan_errors(client, fake_scanner):
     uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
     assert client.post("/api/scans", json={"append": uploaded}).status_code == 404
     assert fake_scanner.commands == []
+
+
+def test_scans_are_kept_until_deleted(client, fake_scanner):
+    from storage import uploads
+
+    kept = scan(client)["file"]
+    printed = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    for doc in (kept["id"], printed):
+        os.utime(uploads.FILES_DIR / doc, (0, 0))
+    uploads.remove_expired()
+    assert client.get(f"/api/files/{printed}").status_code == 404
+    assert kept["id"] in [d["id"] for d in client.get("/api/scans").json]
+    assert client.delete(f"/api/files/{kept['id']}").json["ok"]
+    assert kept["id"] not in [d["id"] for d in client.get("/api/scans").json]
+    assert client.get(f"/api/files/{kept['id']}/pdf").status_code == 404
+
+
+def test_rename_scan(client, fake_scanner):
+    doc = scan(client)["file"]["id"]
+    renamed = client.patch(f"/api/files/{doc}", json={"name": " Umowa a/b\\c\n2026 "}).json["file"]
+    assert renamed["name"] == "Umowa a-b-c 2026.pdf"
+    for bad in ("", "  ", "x" * 121, 5):
+        assert client.patch(f"/api/files/{doc}", json={"name": bad}).status_code == 400
+    assert client.get("/api/scans").json[0]["name"] == renamed["name"]
+
+
+def test_document_is_protected_while_scanning(client, fake_scanner, monkeypatch):
+    from scanner import sane
+
+    doc = scan(client)["file"]["id"]
+    monkeypatch.setitem(sane._job, "state", "scanning")
+    monkeypatch.setitem(sane._job, "target", doc)
+    assert client.delete(f"/api/files/{doc}").status_code == 409
+    assert client.get(f"/api/files/{doc}").status_code == 200

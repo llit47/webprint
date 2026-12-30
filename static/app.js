@@ -76,6 +76,13 @@ async function addFiles(list) {
 
 async function reopen(id) {
   notify("");
+  const open = files.find((f) => f.id === id);
+  if (open) {
+    activeKey = open.key;
+    renderFiles();
+    $("workspace").scrollIntoView({ block: "start" });
+    return;
+  }
   try {
     const { file } = await api(`/api/files/${id}`);
     const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, page: 1 };
@@ -173,6 +180,80 @@ async function scan(target) {
   }
   scanning = false;
   renderFiles();
+  refreshScans();
+}
+
+const dateTime = (date) => timeFormat.format(date);
+let scansJson = "";
+
+async function refreshScans() {
+  let scans;
+  try {
+    scans = await api("/api/scans");
+  } catch {
+    return; // brak połączenia pokazuje już stan drukarki
+  }
+  const json = JSON.stringify(scans);
+  if (json === scansJson) return;
+  scansJson = json;
+  $("scans-section").hidden = !scans.length;
+  $("scans").replaceChildren(...scans.map((doc) => {
+    const item = el("li");
+    const what = el("div", "what");
+    const title = el("div", "title", doc.name);
+    title.title = doc.name;
+    const pages = `${doc.pages} ${plural(doc.pages, "strona", "strony", "stron")}`;
+    what.append(title, el("div", "meta", `${dateTime(new Date(doc.created * 1000))} · ${pages}`));
+    const open = el("button", "", "Otwórz");
+    open.type = "button";
+    open.setAttribute("aria-label", `Otwórz ${doc.name}`);
+    open.onclick = () => reopen(doc.id);
+    const download = el("a", "", "Pobierz");
+    download.href = `/api/files/${doc.id}/pdf`;
+    download.download = "";
+    download.setAttribute("aria-label", `Pobierz ${doc.name}`);
+    const remove = el("button", "delete", "Usuń");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Usuń ${doc.name} z serwera`);
+    remove.onclick = () => deleteScan(doc);
+    const actions = el("div", "actions");
+    actions.append(open, download, remove);
+    item.append(what, actions);
+    return item;
+  }));
+}
+
+async function deleteScan(doc) {
+  if (!confirm(`Usunąć „${doc.name}” z serwera? Tego nie da się cofnąć.`)) return;
+  notify("");
+  try {
+    await api(`/api/files/${doc.id}`, { method: "DELETE" });
+    const open = files.find((f) => f.id === doc.id);
+    if (open) removeFile(open.key);
+  } catch (error) {
+    notify(error.message);
+  }
+  refreshScans();
+  refreshHistory();
+}
+
+async function renameScan() {
+  const file = active();
+  const name = prompt("Nazwa skanu:", file.name.replace(/\.pdf$/i, ""));
+  if (name === null) return;
+  notify("");
+  try {
+    const { file: saved } = await api(`/api/files/${file.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    file.name = saved.name;
+    renderFiles();
+  } catch (error) {
+    notify(error.message);
+  }
+  refreshScans();
 }
 
 /* ---------- ustawienia i podgląd ---------- */
@@ -194,7 +275,7 @@ function renderPreview() {
   $("scale-field").hidden = form.size.value !== "custom";
   $("pager").hidden = !(file?.pages > 1);
   $("file-actions").hidden = file?.state !== "ready";
-  $("scan-more").hidden = !file?.scan;
+  $("scan-more").hidden = $("rename").hidden = !file?.scan;
   if (file?.id) $("download").href = `/api/files/${file.id}/pdf`;
   if (!file) return;
 
@@ -378,7 +459,7 @@ async function refreshHistory() {
   }));
 }
 
-const refresh = () => Promise.all([refreshStatus(), refreshHistory()]);
+const refresh = () => Promise.all([refreshStatus(), refreshHistory(), refreshScans()]);
 
 async function poll() {
   if (!document.hidden) await refresh();
@@ -390,6 +471,7 @@ async function poll() {
 $("drop").onclick = () => $("picker").click();
 $("picker").onchange = (event) => { addFiles(event.target.files); event.target.value = ""; };
 $("scan").onclick = () => scan();
+$("rename").onclick = renameScan;
 $("scan-more").onclick = () => scan(active());
 $("prev").onclick = () => turn(-1);
 $("next").onclick = () => turn(1);
