@@ -8,7 +8,7 @@ Drukowanie przez przeglądarkę na domowej drukarce. Mała aplikacja Flask, któ
 - kilka plików naraz: wybór, przeciąganie albo wklejanie ze schowka
 - podgląd zgodny z wydrukiem: ten sam kod układa stronę na ekranie i na papierze
 - kopie, kolor, orientacja, zakres stron, skala, jakość
-- skanowanie z szyby do wielostronicowego PDF: do pobrania albo od razu do druku (ksero). Skany zostają na serwerze, dopóki ich nie usuniesz
+- skanowanie do wielostronicowego PDF: do pobrania albo od razu do druku (ksero). Skany zostają na serwerze, dopóki ich nie usuniesz
 - stan drukarki i poziom tuszu, historia, anulowanie, ponowny wydruk (pliki do druku są trzymane 24 godziny)
 
 ## Instalacja

@@ -160,7 +160,7 @@ let scanning = false;
 
 function renderScan() {
   $("scan").disabled = $("scan-more").disabled = scanning || printing;
-  $("scan").textContent = scanning ? "Skanuję…" : files.length ? "Nowy skan" : "Skanuj z szyby";
+  $("scan").textContent = scanning ? "Skanuję…" : files.length ? "Nowy skan" : "Rozpocznij skanowanie";
   $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
 }
 
