@@ -5,6 +5,7 @@ from werkzeug.exceptions import HTTPException
 
 from converters import ConversionError, LayoutError, parse_layout, prepare_upload, render_preview
 from printer import PrintError, cancel_job, get_status, parse_options, print_document
+from scanner import ScanError, scan_state, start_scan
 from storage import add_history, history_with_status, load_document
 
 from .config import MAX_UPLOAD_MB
@@ -50,6 +51,33 @@ def register_routes(app):
         path = render_preview(doc, page, parse_layout(request.args))
         return send_file(path, mimetype="image/png", max_age=3600)
 
+    @app.route("/api/files/<doc_id>/pdf")
+    def api_download(doc_id):
+        doc = load_document(doc_id)
+        if doc is None:
+            return fail("Tego pliku nie ma już na serwerze.", 404)
+        name = doc.name.rsplit(".", 1)[0] + ".pdf"
+        return send_file(doc.pdf, as_attachment=True, download_name=name, max_age=0)
+
+    @app.route("/api/scans", methods=["POST"])
+    def api_scan():
+        data = request.get_json()
+        if not isinstance(data, dict):
+            return fail("Nieprawidłowe żądanie.")
+        doc = None
+        if data.get("append"):
+            doc = load_document(str(data["append"]))
+            if doc is None or not doc.scan:
+                return fail("Tego skanu nie ma już na serwerze. Zacznij nowy.", 404)
+        return jsonify({"ok": True, "id": start_scan(data, doc)}), 202
+
+    @app.route("/api/scans/<job_id>")
+    def api_scan_state(job_id):
+        state = scan_state(job_id)
+        if state is None:
+            return fail("Nie ma takiego skanu.", 404)
+        return jsonify({"ok": True, **state})
+
     @app.route("/api/print", methods=["POST"])
     def api_print():
         data = request.get_json()
@@ -88,6 +116,10 @@ def register_routes(app):
     @app.errorhandler(PrintError)
     def print_failed(error):
         return fail(str(error), 502)
+
+    @app.errorhandler(ScanError)
+    def scan_failed(error):
+        return fail(str(error), 409)
 
     @app.errorhandler(413)
     def too_large(_error):

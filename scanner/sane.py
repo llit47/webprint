@@ -1,0 +1,109 @@
+"""Skanowanie przez SANE. Działa w tle, bo pośrednicy (np. Cloudflare) zrywają długie żądania."""
+import logging
+import subprocess
+import threading
+import uuid
+from datetime import datetime
+
+from PIL import Image
+from pypdf import PdfWriter
+
+from storage import create_document, discard_document
+from webprint.config import SCANNER_DEVICE
+
+log = logging.getLogger(__name__)
+
+MODES = {"color": "Color", "gray": "Gray"}
+RESOLUTIONS = (100, 200, 300)
+MAX_PAGES = 100
+TIMEOUT = 180
+
+_lock = threading.Lock()
+_job = {"id": None, "state": "idle"}  # jest jeden skaner, więc wystarczy ostatnie zadanie
+
+
+class ScanError(Exception):
+    """Skanowanie się nie powiodło; treść trafia do użytkownika."""
+
+
+def scan_state(job_id):
+    with _lock:
+        return dict(_job) if _job["id"] == job_id else None
+
+
+def start_scan(data, doc=None):
+    """Uruchamia skan. Z podanym dokumentem dokłada do niego kolejną stronę."""
+    mode, dpi = data.get("mode") or "color", data.get("dpi") or 300
+    if mode not in MODES or dpi not in RESOLUTIONS:
+        raise ScanError("Nieznane ustawienie skanera.")
+    if doc and doc.pages >= MAX_PAGES:
+        raise ScanError(f"Skan może mieć najwyżej {MAX_PAGES} stron.")
+    with _lock:
+        if _job["state"] == "scanning":
+            raise ScanError("Skaner jest zajęty. Poczekaj na koniec poprzedniego skanu.")
+        job_id = uuid.uuid4().hex
+        _job.clear()
+        _job.update(id=job_id, state="scanning")
+    threading.Thread(target=_work, args=(mode, dpi, doc), daemon=True).start()
+    return job_id
+
+
+def _work(mode, dpi, doc):
+    try:
+        result = {"state": "done", "file": _scan_page(mode, dpi, doc)}
+    except ScanError as error:
+        result = {"state": "failed", "msg": str(error)}
+    except Exception:
+        log.exception("Błąd skanowania")
+        result = {"state": "failed", "msg": "Skanowanie się nie powiodło. Szczegóły są w logach."}
+    with _lock:
+        _job.update(result)
+
+
+def _acquire(mode, dpi, target):
+    command = [
+        "scanimage", "-d", SCANNER_DEVICE, "--format=tiff",
+        "--mode", MODES[mode], "--resolution", str(dpi),
+        "-l", "0", "-t", "0", "-x", "210", "-y", "297",
+        "-o", str(target),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    except FileNotFoundError as error:
+        raise ScanError("Na serwerze nie ma programu do skanowania.") from error
+    except subprocess.TimeoutExpired as error:
+        raise ScanError("Skaner nie skończył na czas. Spróbuj ponownie.") from error
+    if result.returncode != 0 or not target.exists() or target.stat().st_size == 0:
+        log.error("scanimage: %s", result.stderr.strip())
+        if "busy" in result.stderr.lower():
+            raise ScanError("Drukarka jest zajęta. Spróbuj za chwilę.")
+        raise ScanError("Skaner nie odpowiada. Sprawdź, czy drukarka jest włączona.")
+
+
+def _scan_page(mode, dpi, doc):
+    created = doc is None
+    if created:
+        doc = create_document("")
+        doc.name = datetime.now().strftime("Skan %Y-%m-%d %H.%M.pdf")
+        doc.scan = True
+    raw, page, merged = (doc.dir / name for name in ("scan.tiff", "page.pdf", "merged.pdf"))
+    try:
+        _acquire(mode, dpi, raw)
+        with Image.open(raw) as image:
+            image.save(page, "PDF", resolution=dpi, quality=85)
+        writer = PdfWriter()
+        if not created:
+            writer.append(doc.pdf)
+        writer.append(page)
+        writer.write(merged)
+        merged.replace(doc.pdf)
+        doc.pages = len(writer.pages)
+        doc.save()
+    except Exception:
+        if created:
+            discard_document(doc)
+        raise
+    finally:
+        for path in (raw, page, merged):
+            path.unlink(missing_ok=True)
+    return doc.public()

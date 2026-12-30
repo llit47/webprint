@@ -15,7 +15,7 @@ echo "== Pakiety"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  cups cups-client cups-filters cups-ipp-utils ghostscript poppler-utils python3-venv \
+  cups cups-client cups-filters cups-ipp-utils ghostscript poppler-utils python3-venv sane-utils sane-airscan \
   libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
   fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea >/dev/null
 
@@ -33,12 +33,20 @@ if [ -n "$PRINTER_IP" ]; then
   timeout 60 lpadmin -p "$WEBPRINT_PRINTER" -E -v "ipp://$PRINTER_IP:631/ipp/print" -m everywhere \
     -o printer-error-policy=retry-current-job
   lpadmin -d "$WEBPRINT_PRINTER"
+  # Skaner w tym samym urządzeniu (WSD); nazwa musi zgadzać się z WEBPRINT_SCANNER.
+  install -d /etc/sane.d/airscan.d
+  cat > /etc/sane.d/airscan.d/webprint.conf <<CONF
+[devices]
+webprint = http://$PRINTER_IP/WebServices/ScannerService, WSD
+[options]
+discovery = disable
+CONF
 fi
 
 echo "== Aplikacja"
 id webprint >/dev/null 2>&1 || useradd --system --home-dir /var/lib/webprint --shell /usr/sbin/nologin webprint
 install -d "$APP"
-for part in auth converters printer static storage templates webprint; do
+for part in auth converters printer scanner static storage templates webprint; do
   rm -rf "${APP:?}/$part"
   cp -r "$SRC/$part" "$APP/"
 done

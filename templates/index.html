@@ -30,6 +30,17 @@
     <small>PDF, zdjęcia, Word, Excel, PowerPoint, tekst · do {{ max_mb }} MB</small>
   </button>
 
+  <div class="scan">
+    <button type="button" id="scan">Zeskanuj dokument</button>
+    <label class="visually-hidden" for="scan-preset">Ustawienia skanu</label>
+    <select id="scan-preset">
+      <option value="color-300">Kolor, 300 dpi</option>
+      <option value="gray-300">Szary, 300 dpi</option>
+      <option value="color-200">Kolor, mniejszy plik</option>
+      <option value="gray-200">Szary, mniejszy plik</option>
+    </select>
+  </div>
+
   <div id="workspace" class="workspace" hidden>
     <section class="preview" aria-label="Podgląd">
       <ul id="files" class="files"></ul>
@@ -41,6 +52,10 @@
         <button type="button" id="prev" aria-label="Poprzednia strona">‹</button>
         <span id="page-label" aria-live="polite"></span>
         <button type="button" id="next" aria-label="Następna strona">›</button>
+      </div>
+      <div class="file-actions" id="file-actions" hidden>
+        <button type="button" id="scan-more">Doskanuj stronę</button>
+        <a id="download" download>Pobierz PDF</a>
       </div>
     </section>
 

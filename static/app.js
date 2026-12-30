@@ -15,10 +15,12 @@ let printing = false;
 async function api(url, options) {
   let response;
   try {
-    response = await fetch(url, options);
+    // Z tym nagłówkiem Cloudflare Access po wygaśnięciu sesji zwraca 401 zamiast przekierowania.
+    response = await fetch(url, { ...options, headers: { ...options?.headers, "X-Requested-With": "XMLHttpRequest" } });
   } catch {
     throw new Error("Brak połączenia z serwerem.");
   }
+  if (response.status === 401) throw new Error("Sesja wygasła. Odśwież stronę i zaloguj się ponownie.");
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.msg || `Błąd serwera (${response.status}).`);
   return data;
@@ -63,7 +65,7 @@ async function addFiles(list) {
       const body = new FormData();
       body.append("file", file.blob);
       const { file: saved } = await api("/api/files", { method: "POST", body });
-      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages });
+      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages, scan: saved.scan });
     } catch (error) {
       Object.assign(file, { state: "failed", error: error.message });
     }
@@ -76,7 +78,7 @@ async function reopen(id) {
   notify("");
   try {
     const { file } = await api(`/api/files/${id}`);
-    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, page: 1 };
+    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, page: 1 };
     files.push(entry);
     activeKey = entry.key;
     renderFiles();
@@ -117,6 +119,60 @@ function renderFiles() {
   $("pages-field").hidden = files.length !== 1 || !(files[0].pages > 1);
   renderPreview();
   renderPrintButton();
+  renderScan();
+}
+
+/* ---------- skaner ---------- */
+
+let scanning = false;
+
+function renderScan() {
+  $("scan").disabled = $("scan-more").disabled = scanning || printing;
+  $("scan").textContent = scanning ? "Skanuję…" : "Zeskanuj dokument";
+  $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
+}
+
+async function waitForScan(id) {
+  let misses = 0;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const job = await api(`/api/scans/${id}`);
+      if (job.state === "failed") throw Object.assign(new Error(job.msg), { final: true });
+      if (job.state === "done") return job.file;
+      misses = 0;
+    } catch (error) {
+      // Chwilowa utrata zasięgu nie przerywa skanu, który trwa na serwerze.
+      if (error.final || ++misses >= 5) throw error;
+    }
+  }
+}
+
+async function scan(target) {
+  if (scanning) return;
+  scanning = true;
+  notify("");
+  renderScan();
+  const [mode, dpi] = $("scan-preset").value.split("-");
+  try {
+    const { id } = await api("/api/scans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, dpi: Number(dpi), append: target?.id }),
+    });
+    const saved = await waitForScan(id);
+    let entry = files.find((f) => f.id === saved.id);
+    if (!entry) {
+      entry = { key: nextKey++, name: saved.name, state: "ready", id: saved.id, scan: true };
+      files.push(entry);
+    }
+    entry.pages = entry.page = saved.pages; // od razu pokazujemy nową stronę
+    activeKey = entry.key;
+  } catch (error) {
+    notify(error.message);
+  }
+  scanning = false;
+  renderFiles();
 }
 
 /* ---------- ustawienia i podgląd ---------- */
@@ -137,6 +193,9 @@ function renderPreview() {
   stage.classList.toggle("gray", form.color.value === "gray");
   $("scale-field").hidden = form.size.value !== "custom";
   $("pager").hidden = !(file?.pages > 1);
+  $("file-actions").hidden = file?.state !== "ready";
+  $("scan-more").hidden = !file?.scan;
+  if (file?.id) $("download").href = `/api/files/${file.id}/pdf`;
   if (!file) return;
 
   if (file.state !== "ready") {
@@ -330,6 +389,8 @@ async function poll() {
 
 $("drop").onclick = () => $("picker").click();
 $("picker").onchange = (event) => { addFiles(event.target.files); event.target.value = ""; };
+$("scan").onclick = () => scan();
+$("scan-more").onclick = () => scan(active());
 $("prev").onclick = () => turn(-1);
 $("next").onclick = () => turn(1);
 

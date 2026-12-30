@@ -8,6 +8,7 @@ Drukowanie przez przeglądarkę na domowej drukarce. Mała aplikacja Flask, któ
 - kilka plików naraz: wybór, przeciąganie albo wklejanie ze schowka
 - podgląd zgodny z wydrukiem: ten sam kod układa stronę na ekranie i na papierze
 - kopie, kolor, orientacja, zakres stron, skala, jakość
+- skanowanie z szyby do wielostronicowego PDF: do pobrania albo od razu do druku (ksero)
 - stan drukarki i poziom tuszu, historia, anulowanie, ponowny wydruk (pliki są trzymane 24 godziny)
 
 ## Instalacja
@@ -34,6 +35,7 @@ Plik `/etc/default/webprint`, po zmianie `systemctl restart webprint`:
 | Zmienna | Domyślnie | Znaczenie |
 | --- | --- | --- |
 | `WEBPRINT_PRINTER` | `brother` | nazwa kolejki CUPS |
+| `WEBPRINT_SCANNER` | `airscan:w0:webprint` | urządzenie SANE (`scanimage -L`) |
 | `WEBPRINT_HOST` | `0.0.0.0` | adres nasłuchu |
 | `WEBPRINT_PORT` | `5000` | port |
 | `WEBPRINT_MAX_UPLOAD_MB` | `100` | limit rozmiaru pliku |
@@ -43,7 +45,7 @@ Dane (pliki i historia) są w `/var/lib/webprint`.
 
 ## Bezpieczeństwo
 
-Aplikacja **nie ma logowania**. Każdy w sieci lokalnej może drukować i widzi historię. Nie wystawiaj jej do internetu bez ochrony, na przykład Cloudflare Tunnel z polityką Access. `auth/access.py` tylko odczytuje nagłówki Access; niczego nie blokuje i nie jest podłączony.
+Aplikacja **nie ma logowania**. Każdy w sieci lokalnej może drukować, widzi historię i może zeskanować to, co leży na szybie. Nie wystawiaj jej do internetu bez ochrony, na przykład Cloudflare Tunnel z polityką Access. `auth/access.py` tylko odczytuje nagłówki Access; niczego nie blokuje i nie jest podłączony.
 
 ## Gdy coś nie działa
 
@@ -61,6 +63,7 @@ Zmienił się adres drukarki? Uruchom `./deploy/install.sh NOWY_ADRES`.
 
 - `converters/`: zamiana plików na PDF i układanie stron (`layout.py`)
 - `printer/`: polecenia CUPS, stan drukarki
+- `scanner/`: skanowanie przez SANE
 - `storage/`: pliki i historia
 - `webprint/`: konfiguracja i endpointy
 - `templates/`, `static/`: interfejs

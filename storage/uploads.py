@@ -19,6 +19,7 @@ class Document:
     id: str
     name: str
     pages: int = 0
+    scan: bool = False
 
     @property
     def dir(self):
@@ -29,7 +30,7 @@ class Document:
         return self.dir / "document.pdf"
 
     def public(self):
-        return {"id": self.id, "name": self.name, "pages": self.pages}
+        return {"id": self.id, "name": self.name, "pages": self.pages, "scan": self.scan}
 
     def save(self):
         (self.dir / "meta.json").write_text(json.dumps(self.public()), encoding="utf-8")

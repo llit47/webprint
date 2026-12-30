@@ -2,6 +2,7 @@
 import io
 import shutil
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -222,3 +223,57 @@ def test_status_names_lowest_ink(client, monkeypatch):
     printer = client.get("/api/status").json["printer"]
     assert (printer["level"], printer["message"]) == ("warning", "Kończy się tusz: żółty")
     assert [ink["level"] for ink in printer["supplies"]] == [21, 4]
+
+
+@pytest.fixture
+def fake_scanner(monkeypatch):
+    from scanner import sane
+
+    state = SimpleNamespace(error="", commands=[])
+
+    def run(command, **_options):
+        state.commands.append(command)
+        if not state.error:
+            size = (2480, 3508) if "300" in command else (827, 1169)
+            Image.new("RGB", size, "white").save(command[-1], "TIFF")
+        return subprocess.CompletedProcess(command, int(bool(state.error)), "", state.error)
+
+    monkeypatch.setattr(sane, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
+    return state
+
+
+def scan(client, **data):
+    response = client.post("/api/scans", json=data)
+    assert response.status_code == 202, response.json
+    for _ in range(100):
+        job = client.get(f"/api/scans/{response.json['id']}").json
+        if job["state"] != "scanning":
+            return job
+        time.sleep(0.05)
+    raise AssertionError("skan się nie skończył")
+
+
+def test_scan_pages_and_download(client, fake_scanner):
+    first = scan(client)["file"]
+    assert (first["pages"], first["scan"]) == (1, True)
+    second = scan(client, append=first["id"], mode="gray", dpi=100)["file"]
+    assert (second["id"], second["pages"]) == (first["id"], 2)
+    response = client.get(f"/api/files/{first['id']}/pdf")
+    assert "attachment" in response.headers["Content-Disposition"]
+    pages = PdfReader(io.BytesIO(response.data)).pages
+    assert len(pages) == 2
+    assert all(abs(float(page.mediabox.width) - 595) < 2 for page in pages)
+
+
+def test_scan_errors(client, fake_scanner):
+    good = scan(client)["file"]
+    fake_scanner.error = "scanimage: Device busy tajny szczegół"
+    job = scan(client, append=good["id"])
+    assert job["state"] == "failed" and "zajęta" in job["msg"] and "tajny" not in job["msg"]
+    assert client.get(f"/api/files/{good['id']}").json["file"]["pages"] == 1
+    fake_scanner.commands.clear()
+    assert client.post("/api/scans", json={"dpi": 9999}).status_code == 409
+    assert client.post("/api/scans", json={"mode": "x"}).status_code == 409
+    uploaded = uploaded_id(client, "a.pdf", make_pdf((595, 842)))
+    assert client.post("/api/scans", json={"append": uploaded}).status_code == 404
+    assert fake_scanner.commands == []
