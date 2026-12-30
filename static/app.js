@@ -1,0 +1,361 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const form = $("settings");
+const maxMb = Number(document.body.dataset.maxMb);
+const STATUS_TEXT = {
+  active: "W kolejce", done: "Wydrukowano", canceled: "Anulowano", failed: "Błąd druku", unknown: "",
+};
+
+let files = []; // {key, name, state: "loading" | "ready" | "failed", id, pages, page, error}
+let activeKey = null;
+let nextKey = 1;
+let printing = false;
+
+async function api(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error("Brak połączenia z serwerem.");
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.msg || `Błąd serwera (${response.status}).`);
+  return data;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function notify(text, ok = false) {
+  const box = $("notice");
+  box.hidden = !text;
+  box.textContent = text || "";
+  box.classList.toggle("ok", ok);
+  if (text) box.scrollIntoView({ block: "nearest" });
+}
+
+function plural(n, one, few, many) {
+  if (n === 1) return one;
+  return n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many;
+}
+
+/* ---------- pliki ---------- */
+
+const active = () => files.find((f) => f.key === activeKey);
+
+async function addFiles(list) {
+  notify("");
+  const added = [...list].map((blob) => ({ key: nextKey++, name: blob.name, state: "loading", page: 1, blob }));
+  if (!added.length) return;
+  files.push(...added);
+  if (!active()) activeKey = added[0].key;
+  renderFiles();
+  // Po kolei, żeby nie zająć całej pamięci małego serwera.
+  for (const file of added) {
+    if (!files.includes(file)) continue;
+    try {
+      if (file.blob.size > maxMb * 1024 * 1024) throw new Error(`Plik jest za duży (limit ${maxMb} MB).`);
+      const body = new FormData();
+      body.append("file", file.blob);
+      const { file: saved } = await api("/api/files", { method: "POST", body });
+      Object.assign(file, { state: "ready", id: saved.id, pages: saved.pages });
+    } catch (error) {
+      Object.assign(file, { state: "failed", error: error.message });
+    }
+    delete file.blob;
+    renderFiles();
+  }
+}
+
+async function reopen(id) {
+  notify("");
+  try {
+    const { file } = await api(`/api/files/${id}`);
+    const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, page: 1 };
+    files.push(entry);
+    activeKey = entry.key;
+    renderFiles();
+    $("workspace").scrollIntoView({ block: "start" });
+  } catch (error) {
+    notify(error.message);
+    refreshHistory();
+  }
+}
+
+function removeFile(key) {
+  const index = files.findIndex((f) => f.key === key);
+  files.splice(index, 1);
+  if (activeKey === key) activeKey = files[Math.min(index, files.length - 1)]?.key ?? null;
+  renderFiles();
+}
+
+function renderFiles() {
+  $("workspace").hidden = !files.length;
+  $("drop").classList.toggle("compact", files.length > 0);
+  $("drop").querySelector("strong").textContent = files.length ? "Dodaj kolejne pliki" : "Wybierz pliki do druku";
+  $("files").replaceChildren(...files.map((file) => {
+    const item = el("li", `${file.key === activeKey ? "active" : ""} ${file.state}`);
+    const name = el("button", "name", file.state === "loading" ? `${file.name} …` : file.name);
+    name.type = "button";
+    name.title = file.name;
+    name.setAttribute("aria-pressed", file.key === activeKey);
+    name.onclick = () => { activeKey = file.key; renderFiles(); };
+    const remove = el("button", "remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Usuń ${file.name}`);
+    remove.disabled = printing;
+    remove.onclick = () => removeFile(file.key);
+    item.append(name, remove);
+    return item;
+  }));
+  // Zakres stron ma sens tylko dla jednego dokumentu.
+  $("pages-field").hidden = files.length !== 1 || !(files[0].pages > 1);
+  renderPreview();
+  renderPrintButton();
+}
+
+/* ---------- ustawienia i podgląd ---------- */
+
+function layout() {
+  const size = form.size.value;
+  return {
+    scale: size === "custom" ? $("scale").value : size,
+    orientation: form.orientation.value,
+  };
+}
+
+function renderPreview() {
+  const file = active();
+  const stage = $("stage");
+  const sheet = $("sheet");
+  const text = $("stage-text");
+  stage.classList.toggle("gray", form.color.value === "gray");
+  $("scale-field").hidden = form.size.value !== "custom";
+  $("pager").hidden = !(file?.pages > 1);
+  if (!file) return;
+
+  if (file.state !== "ready") {
+    sheet.hidden = true;
+    sheet.removeAttribute("src");
+    stage.classList.remove("loading");
+    text.textContent = file.state === "loading" ? "Przygotowuję plik…" : file.error;
+    return;
+  }
+  $("page-label").textContent = `${file.page} z ${file.pages}`;
+  $("prev").disabled = file.page <= 1;
+  $("next").disabled = file.page >= file.pages;
+  if (!$("scale").checkValidity()) return;
+
+  const url = `/api/files/${file.id}/preview/${file.page}?${new URLSearchParams(layout())}`;
+  if (sheet.getAttribute("src") === url) return;
+  text.textContent = sheet.hidden ? "Wczytuję podgląd…" : "";
+  stage.classList.add("loading");
+  sheet.alt = `Podgląd: ${file.name}, strona ${file.page}`;
+  sheet.src = url;
+}
+
+$("sheet").onload = () => {
+  $("sheet").hidden = false;
+  $("stage-text").textContent = "";
+  $("stage").classList.remove("loading");
+};
+$("sheet").onerror = () => {
+  if (!$("sheet").getAttribute("src")) return;
+  $("sheet").hidden = true;
+  $("stage").classList.remove("loading");
+  $("stage-text").textContent = "Nie udało się wczytać podglądu.";
+};
+
+function turn(step) {
+  const file = active();
+  if (!file?.pages) return;
+  file.page = Math.min(file.pages, Math.max(1, file.page + step));
+  renderPreview();
+}
+
+function renderPrintButton() {
+  const ready = files.filter((f) => f.state === "ready").length;
+  const loading = files.some((f) => f.state === "loading");
+  const button = $("print");
+  button.disabled = printing || loading || !ready;
+  if (printing) button.textContent = "Wysyłam…";
+  else if (loading) button.textContent = "Przygotowuję…";
+  else button.textContent = ready > 1 ? `Drukuj ${ready} ${plural(ready, "plik", "pliki", "plików")}` : "Drukuj";
+}
+
+const SAVED = ["color", "quality"];
+function restoreSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("webprint") || "{}");
+    for (const name of SAVED) if (saved[name]) form[name].value = saved[name];
+  } catch { /* brak dostępu do pamięci przeglądarki: zostają domyślne */ }
+}
+function saveSettings() {
+  try {
+    localStorage.setItem("webprint", JSON.stringify(Object.fromEntries(SAVED.map((n) => [n, form[n].value]))));
+  } catch { /* jw. */ }
+}
+
+/* ---------- drukowanie ---------- */
+
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  if (printing) return;
+  const queue = files.filter((f) => f.state === "ready");
+  if (!queue.length) return;
+  const settings = { ...layout(), copies: form.copies.value, color: form.color.value, quality: form.quality.value };
+  if (!$("pages-field").hidden) settings.pages = form.pages.value;
+
+  printing = true;
+  notify("");
+  renderFiles();
+  const errors = [];
+  let sent = 0;
+  for (const file of queue) {
+    try {
+      await api("/api/print", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...settings, id: file.id }),
+      });
+      sent += 1;
+      files = files.filter((f) => f !== file); // zostają tylko pliki, których nie wysłano
+    } catch (error) {
+      errors.push(queue.length > 1 ? `${file.name}: ${error.message}` : error.message);
+    }
+  }
+  printing = false;
+  if (!active()) activeKey = files[0]?.key ?? null;
+  if (!files.length) { form.copies.value = 1; form.pages.value = ""; }
+  renderFiles();
+  if (errors.length) notify(errors.join("\n"));
+  else notify(sent > 1 ? `Wysłano do drukarki: ${sent} ${plural(sent, "plik", "pliki", "plików")}.` : "Wysłano do drukarki.", true);
+  refresh();
+};
+
+/* ---------- drukarka i historia ---------- */
+
+async function refreshStatus() {
+  let printer;
+  try {
+    ({ printer } = await api("/api/status"));
+  } catch (error) {
+    printer = { level: "error", message: error.message, supplies: [] };
+  }
+  $("printer").dataset.level = printer.level;
+  $("printer-text").textContent = printer.message;
+  $("inks").replaceChildren(...printer.supplies.map((ink) => {
+    const item = el("li", ink.level <= 10 ? "low" : "");
+    item.title = `${ink.name}: ${ink.level}%`;
+    const tank = el("span", "tank");
+    const fill = el("i");
+    fill.style.height = `${ink.level}%`;
+    fill.style.background = ink.color;
+    tank.append(fill);
+    item.append(tank, el("span", "visually-hidden", ink.name), `${ink.level}%`);
+    return item;
+  }));
+}
+
+const timeFormat = new Intl.DateTimeFormat("pl", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+let historyJson = "";
+let hasActiveJobs = false;
+
+async function refreshHistory() {
+  let entries;
+  try {
+    entries = await api("/api/history");
+  } catch {
+    return; // brak połączenia pokazuje już stan drukarki
+  }
+  hasActiveJobs = entries.some((e) => e.status === "active");
+  const json = JSON.stringify(entries);
+  if (json === historyJson) return; // bez zmian: nie gubimy fokusu na przyciskach
+  historyJson = json;
+  if (!entries.length) {
+    $("history").replaceChildren(el("li", "empty", "Nic jeszcze nie wydrukowano."));
+    return;
+  }
+  $("history").replaceChildren(...entries.map((entry) => {
+    const item = el("li");
+    const what = el("div", "what");
+    const title = el("div", "title", entry.name);
+    title.title = entry.name;
+    const meta = el("div", "meta", timeFormat.format(new Date(entry.time)));
+    if (STATUS_TEXT[entry.status]) meta.append(" · ", el("span", entry.status, STATUS_TEXT[entry.status]));
+    what.append(title, meta);
+    item.append(what);
+    if (entry.status === "active") {
+      const cancel = el("button", "", "Anuluj");
+      cancel.type = "button";
+      cancel.setAttribute("aria-label", `Anuluj ${entry.name}`);
+      cancel.onclick = async () => {
+        cancel.disabled = true;
+        try {
+          await api(`/api/jobs/${encodeURIComponent(entry.job)}/cancel`, { method: "POST" });
+        } catch (error) {
+          cancel.disabled = false;
+          notify(error.message);
+        }
+        refreshHistory();
+      };
+      item.append(cancel);
+    } else if (entry.available) {
+      const again = el("button", "", "Ponownie");
+      again.type = "button";
+      again.setAttribute("aria-label", `Drukuj ponownie ${entry.name}`);
+      again.onclick = () => reopen(entry.file_id);
+      item.append(again);
+    }
+    return item;
+  }));
+}
+
+const refresh = () => Promise.all([refreshStatus(), refreshHistory()]);
+
+async function poll() {
+  if (!document.hidden) await refresh();
+  setTimeout(poll, hasActiveJobs ? 3000 : 15000);
+}
+
+/* ---------- zdarzenia ---------- */
+
+$("drop").onclick = () => $("picker").click();
+$("picker").onchange = (event) => { addFiles(event.target.files); event.target.value = ""; };
+$("prev").onclick = () => turn(-1);
+$("next").onclick = () => turn(1);
+
+let settingsTimer;
+form.oninput = () => {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(() => { saveSettings(); renderPreview(); }, 200);
+};
+for (const button of document.querySelectorAll("[data-step]")) {
+  button.onclick = () => {
+    const value = (parseInt(form.copies.value, 10) || 1) + Number(button.dataset.step);
+    form.copies.value = Math.min(99, Math.max(1, value));
+  };
+}
+
+let dragDepth = 0;
+const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
+addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth += 1; document.body.classList.add("dragging"); } });
+addEventListener("dragleave", (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+  if (!printing) addFiles(e.dataTransfer.files);
+});
+addEventListener("paste", (e) => { if (!printing && e.clipboardData?.files.length) addFiles(e.clipboardData.files); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+restoreSettings();
+poll();
