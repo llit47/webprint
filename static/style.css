@@ -41,22 +41,31 @@ header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; jus
 .notice { padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; background: var(--err-bg); color: var(--err); white-space: pre-line; }
 .notice.ok { background: var(--ok-bg); color: var(--ok); }
 
-.drop {
-  width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 56px 20px; border: 2px dashed var(--muted); border-radius: 14px; background: var(--surface);
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+.tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  min-width: 0; padding: 26px 22px; border: 2px solid transparent; border-radius: 16px; background: var(--surface); text-align: center;
 }
-.drop strong { font-size: 1.2rem; color: var(--accent); }
-.drop span, .drop small { color: var(--muted); }
-.drop small { margin-top: 8px; }
-.drop.compact { padding: 12px; }
-.drop.compact strong { font-size: 1rem; }
-.drop.compact span, .drop.compact small { display: none; }
-@media (hover: none) { .drop span { display: none; } }
-body.dragging .drop { border-color: var(--accent); border-style: solid; }
+.tile svg { width: 40px; height: 40px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.tile strong { font-size: 1.25rem; }
+.tile .hint, .tile small { color: var(--muted); }
+.tile .cta {
+  display: grid; place-items: center; width: 100%; max-width: 300px; min-height: 48px; padding: 0 18px;
+  border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 700;
+}
+.tile.drop { border: 2px dashed var(--line); }
+.tile.drop:hover { border-color: var(--accent); }
+.scan-options { display: grid; gap: 8px; width: 100%; max-width: 300px; }
+@media (hover: none) { .tile .hint { display: none; } }
+body.dragging .tile.drop { border-color: var(--accent); border-style: solid; }
+/* Gdy plik jest otwarty, kafelki zwijają się do dwóch przycisków. */
+.compact .tile { padding: 0; border: 0; background: none; }
+.compact .tile > :not(.cta) { display: none; }
+.compact .tile .cta { max-width: none; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-weight: 600; }
+body.dragging .compact .drop .cta { border: 2px solid var(--accent); }
 
-.scan { display: flex; justify-content: center; gap: 8px; margin: 12px 0 16px; }
-.scan select { width: auto; background: var(--surface); }
-.scan button, .file-actions > * {
+.file-actions > * {
+  display: inline-flex; align-items: center;
   min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface); color: var(--text); font-weight: 600; text-decoration: none;
 }
@@ -117,7 +126,21 @@ details[open] summary { margin-bottom: 10px; }
 }
 .history .delete { color: var(--err); }
 
+dialog { width: min(420px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 12px 48px rgb(0 0 0 / .35); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog form { padding: 22px; }
+dialog h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+dialog p { margin: 0; color: var(--muted); }
+dialog input { width: 100%; min-height: 48px; padding: 8px 14px; border: 1px solid var(--muted); border-radius: 10px; background: var(--bg); }
+.dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+.dialog-actions button { min-height: 48px; font-size: 1rem; }
+#dialog-cancel { border: 1px solid var(--line); border-radius: 12px; background: none; }
+#dialog-ok.danger { background: var(--err); color: var(--surface); }
+
 @media (max-width: 760px) {
+  .tiles { gap: 12px; }
+  .tiles:not(.compact) { grid-template-columns: minmax(0, 1fr); }
+  .tile { padding: 20px 16px; }
   body { padding: 14px 14px 32px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   #scans li { flex-wrap: wrap; gap: 8px; padding: 10px 0; }

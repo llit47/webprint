@@ -46,6 +46,31 @@ function plural(n, one, few, many) {
   return n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many;
 }
 
+/** Okienko z pytaniem. Z `value` zwraca wpisany tekst, bez niego true; po anulowaniu null. */
+function ask({ title, text = "", ok, value, danger = false }) {
+  const dialog = $("dialog");
+  const input = $("dialog-input");
+  const withInput = value !== undefined;
+  $("dialog-title").textContent = title;
+  $("dialog-text").textContent = text;
+  $("dialog-text").hidden = !text;
+  $("dialog-ok").textContent = ok;
+  $("dialog-ok").classList.toggle("danger", danger);
+  input.hidden = input.disabled = !withInput;
+  input.required = withInput;
+  input.value = value ?? "";
+  dialog.returnValue = "";
+  dialog.showModal();
+  if (withInput) input.select();
+  else $("dialog-cancel").focus();
+  return new Promise((resolve) => {
+    dialog.onclose = () => {
+      const accepted = dialog.returnValue === "ok";
+      resolve(accepted ? (withInput ? input.value.trim() : true) : null);
+    };
+  });
+}
+
 /* ---------- pliki ---------- */
 
 const active = () => files.find((f) => f.key === activeKey);
@@ -105,8 +130,8 @@ function removeFile(key) {
 
 function renderFiles() {
   $("workspace").hidden = !files.length;
-  $("drop").classList.toggle("compact", files.length > 0);
-  $("drop").querySelector("strong").textContent = files.length ? "Dodaj kolejne pliki" : "Wybierz pliki do druku";
+  $("tiles").classList.toggle("compact", files.length > 0);
+  $("drop").querySelector(".cta").textContent = files.length ? "Dodaj pliki" : "Wybierz pliki";
   $("files").replaceChildren(...files.map((file) => {
     const item = el("li", `${file.key === activeKey ? "active" : ""} ${file.state}`);
     const name = el("button", "name", file.state === "loading" ? `${file.name} …` : file.name);
@@ -135,7 +160,7 @@ let scanning = false;
 
 function renderScan() {
   $("scan").disabled = $("scan-more").disabled = scanning || printing;
-  $("scan").textContent = scanning ? "Skanuję…" : "Zeskanuj dokument";
+  $("scan").textContent = scanning ? "Skanuję…" : files.length ? "Nowy skan" : "Skanuj z szyby";
   $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
 }
 
@@ -160,12 +185,12 @@ async function scan(target) {
   scanning = true;
   notify("");
   renderScan();
-  const [mode, dpi] = $("scan-preset").value.split("-");
+  const { mode, dpi } = $("scan-form");
   try {
     const { id } = await api("/api/scans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, dpi: Number(dpi), append: target?.id }),
+      body: JSON.stringify({ mode: mode.value, dpi: Number(dpi.value), append: target?.id }),
     });
     const saved = await waitForScan(id);
     let entry = files.find((f) => f.id === saved.id);
@@ -224,7 +249,8 @@ async function refreshScans() {
 }
 
 async function deleteScan(doc) {
-  if (!confirm(`Usunąć „${doc.name}” z serwera? Tego nie da się cofnąć.`)) return;
+  const sure = await ask({ title: `Usunąć „${doc.name}”?`, text: "Skan zniknie z serwera. Tego nie da się cofnąć.", ok: "Usuń", danger: true });
+  if (!sure) return;
   notify("");
   try {
     await api(`/api/files/${doc.id}`, { method: "DELETE" });
@@ -239,8 +265,8 @@ async function deleteScan(doc) {
 
 async function renameScan() {
   const file = active();
-  const name = prompt("Nazwa skanu:", file.name.replace(/\.pdf$/i, ""));
-  if (name === null) return;
+  const name = await ask({ title: "Nazwa skanu", ok: "Zapisz", value: file.name.replace(/\.pdf$/i, "") });
+  if (!name) return;
   notify("");
   try {
     const { file: saved } = await api(`/api/files/${file.id}`, {
@@ -470,7 +496,9 @@ async function poll() {
 
 $("drop").onclick = () => $("picker").click();
 $("picker").onchange = (event) => { addFiles(event.target.files); event.target.value = ""; };
-$("scan").onclick = () => scan();
+$("scan-form").onsubmit = (event) => { event.preventDefault(); scan(); };
+$("dialog-cancel").onclick = () => $("dialog").close();
+$("dialog").onpointerdown = (event) => { if (event.target === $("dialog")) $("dialog").close(); };
 $("rename").onclick = renameScan;
 $("scan-more").onclick = () => scan(active());
 $("prev").onclick = () => turn(-1);
