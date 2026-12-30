@@ -3,7 +3,7 @@ import re
 import shutil
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from webprint.config import DATA_DIR, KEEP_HOURS
@@ -21,7 +21,8 @@ class Document:
     pages: int = 0
     scan: bool = False
     created: float = 0
-    version: int = 0  # rośnie, gdy zmienia się kolejność stron; unieważnia podglądy
+    version: int = 0  # rośnie, gdy zmieniają się strony; unieważnia podglądy
+    edits: dict = field(default_factory=dict)  # {"numer strony": {"rotate", "crop"}}; plik PDF zostaje nietknięty
 
     @property
     def dir(self):
@@ -33,6 +34,10 @@ class Document:
 
     def public(self):
         return asdict(self)
+
+    def drop_previews(self):
+        for preview in self.dir.glob("preview-*"):
+            preview.unlink(missing_ok=True)
 
     def save(self):
         (self.dir / "meta.json").write_text(json.dumps(self.public()), encoding="utf-8")
@@ -77,8 +82,7 @@ def remove_expired():
                 continue
             doc = load_document(path.name)
             if doc and doc.scan:
-                for preview in path.glob("preview-*.png"):
-                    preview.unlink(missing_ok=True)
+                doc.drop_previews()
             else:
                 shutil.rmtree(path, ignore_errors=True)
         except FileNotFoundError:

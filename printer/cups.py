@@ -82,11 +82,11 @@ def build_print_command(path, title, options):
     ]
 
 
-def print_document(doc, layout, options):
+def print_document(docs, name, layout, options):
     from converters import build_print_pdf
 
-    path = build_print_pdf(doc, layout)
-    title = re.sub(r"[\x00-\x1f\x7f]", " ", doc.name)[:120]
+    path = build_print_pdf(docs, layout)
+    title = re.sub(r"[\x00-\x1f\x7f]", " ", name)[:120]
     try:
         result = _run(build_print_command(path, title, options), timeout=30)
     except FileNotFoundError as error:

@@ -1,16 +1,22 @@
 """Układanie stron na A4. Podgląd i wydruk używają tego samego kodu, więc się zgadzają."""
+import hashlib
+import io
 import re
 import subprocess
 import uuid
 from dataclasses import dataclass
 
 from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.generic import RectangleObject
 
 from .errors import LayoutError
 
 MM = 72 / 25.4
 SHORT, LONG = 210 * MM, 297 * MM
 MARGIN = 3.5 * MM  # drukarka nie zadrukowuje 3 mm od krawędzi
+GAP = 5 * MM  # odstęp między stronami na wspólnej kartce
+GRIDS = {1: [(1, 1)], 2: [(1, 2), (2, 1)], 3: [(1, 3), (3, 1)], 4: [(2, 2)]}  # (kolumny, rzędy)
+MIN_CROP = 0.02
 PREVIEW_DPI = 90
 THUMB_DPI = 32
 
@@ -21,6 +27,7 @@ class Layout:
     scale: int = 100
     orientation: str = "auto"
     pages: str = ""
+    per_sheet: int = 1
 
 
 def parse_layout(data):
@@ -29,8 +36,11 @@ def parse_layout(data):
         raise LayoutError("Nieznana orientacja.")
     value = str(data.get("scale") or "fit")
     pages = str(data.get("pages") or "").strip()
-    if value == "fit":
-        return Layout(orientation=orientation, pages=pages)
+    per_sheet = str(data.get("per_sheet") or "1")
+    if per_sheet not in ("1", "2", "3", "4"):
+        raise LayoutError("Na jednej kartce mieszczą się od 1 do 4 stron.")
+    if value == "fit" or per_sheet != "1":
+        return Layout(orientation=orientation, pages=pages, per_sheet=int(per_sheet))
     if not re.fullmatch(r"[0-9]{1,3}", value) or not 10 <= int(value) <= 400:
         raise LayoutError("Skala musi być liczbą od 10 do 400.")
     return Layout(False, int(value), orientation, pages)
@@ -53,61 +63,153 @@ def parse_pages(text, total):
     return sorted(pages)
 
 
-def _place(writer, page, layout, for_print):
+def parse_edits(data, total):
+    """Sprawdza obrót i kadr stron: {"2": {"rotate": 90, "crop": [x0, y0, x1, y1]}}.
+
+    Kadr to ułamki nieobróconej strony, liczone od lewego górnego rogu.
+    """
+    error = LayoutError("Nieprawidłowy obrót lub kadr strony.")
+    if not isinstance(data, dict):
+        raise error
+    edits = {}
+    for key, edit in data.items():
+        if not re.fullmatch(r"[1-9][0-9]{0,5}", key) or int(key) > total or not isinstance(edit, dict):
+            raise error
+        rotate, crop = edit.get("rotate", 0), edit.get("crop")
+        if type(rotate) is not int or rotate not in (0, 90, 180, 270):
+            raise error
+        if crop is not None:
+            if not isinstance(crop, list) or len(crop) != 4 or not all(type(v) in (int, float) for v in crop):
+                raise error
+            x0, y0, x1, y1 = crop
+            if not (0 <= x0 and x1 <= 1 and 0 <= y0 and y1 <= 1 and x1 - x0 >= MIN_CROP and y1 - y0 >= MIN_CROP):
+                raise error
+            if crop == [0, 0, 1, 1]:
+                crop = None
+        if rotate or crop:
+            edits[key] = {"rotate": rotate, "crop": crop}
+    return edits
+
+
+def _cut(page, edit):
+    """Przycina stronę. Zwraca przesunięcie jej środka do (0, 0) z obrotem oraz wymiary po obrocie."""
     box = page.mediabox
-    width, height = float(box.width), float(box.height)
-    landscape = layout.orientation == "landscape" or (
-        layout.orientation == "auto" and width > height
-    )
+    left, top, width, height = float(box.left), float(box.top), float(box.width), float(box.height)
+    rotate = edit.get("rotate", 0)
+    if edit.get("crop"):
+        x0, y0, x1, y1 = edit["crop"]
+        left, top, width, height = left + x0 * width, top - y0 * height, (x1 - x0) * width, (y1 - y0) * height
+        page.cropbox = RectangleObject((left, top - height, left + width, top))  # pypdf przycina do cropboxa
+    move = Transformation().translate(-left - width / 2, height / 2 - top).rotate(-rotate)
+    return (move, height, width) if rotate % 180 else (move, width, height)
+
+
+def _arrange(parts, layout):
+    """Wybiera ułożenie, w którym strony wychodzą największe: (poziomo?, kolumny, rzędy)."""
+    if layout.per_sheet == 1:
+        _, _, width, height = parts[0]
+        wide = layout.orientation == "landscape" or (layout.orientation == "auto" and width > height)
+        return wide, 1, 1
+    sides = {"portrait": [False], "landscape": [True]}.get(layout.orientation, [False, True])
+
+    def total(option):
+        cell_w, cell_h = _cell(*option)
+        return sum(min(cell_w / width, cell_h / height) for _, _, width, height in parts)
+
+    return max(((wide, *grid) for wide in sides for grid in GRIDS[layout.per_sheet]), key=total)
+
+
+def _cell(landscape, columns, rows):
     sheet_w, sheet_h = (LONG, SHORT) if landscape else (SHORT, LONG)
-    if layout.fit:
-        factor = min((sheet_w - 2 * MARGIN) / width, (sheet_h - 2 * MARGIN) / height)
-    else:
-        factor = layout.scale / 100
-
-    move = (
-        Transformation()
-        .translate(-float(box.left) - width / 2, -float(box.bottom) - height / 2)
-        .scale(factor)
-        .translate(sheet_w / 2, sheet_h / 2)
+    return (
+        (sheet_w - 2 * MARGIN - (columns - 1) * GAP) / columns,
+        (sheet_h - 2 * MARGIN - (rows - 1) * GAP) / rows,
     )
-    if landscape and for_print:
-        # Papier zawsze wchodzi pionowo, więc obracamy treść, a nie arkusz.
-        move = move.rotate(90).translate(SHORT, 0)
-        sheet_w, sheet_h = SHORT, LONG
-    sheet = writer.add_blank_page(sheet_w, sheet_h)
-    sheet.merge_transformed_page(page, move)
 
 
-def _compose(doc, numbers, layout, target, for_print):
-    source = PdfReader(doc.pdf).pages
+def _add_sheet(writer, pages, layout, for_print):
+    """Układa na jednej kartce strony podane jako [(strona, jej obrót i kadr)]."""
+    parts = [(page, *_cut(page, edit)) for page, edit in pages]
+    landscape, columns, rows = _arrange(parts, layout)
+    cell_w, cell_h = _cell(landscape, columns, rows)
+    sheet_w, sheet_h = (LONG, SHORT) if landscape else (SHORT, LONG)
+    # Papier zawsze wchodzi pionowo, więc obracamy treść, a nie arkusz.
+    turn = landscape and for_print
+    sheet = writer.add_blank_page(*((SHORT, LONG) if turn else (sheet_w, sheet_h)))
+    for index, (page, move, width, height) in enumerate(parts):
+        row, column = divmod(index, columns)
+        factor = min(cell_w / width, cell_h / height) if layout.fit else layout.scale / 100
+        move = move.scale(factor).translate(
+            MARGIN + column * (cell_w + GAP) + cell_w / 2,
+            sheet_h - MARGIN - row * (cell_h + GAP) - cell_h / 2,
+        )
+        if turn:
+            move = move.rotate(90).translate(SHORT, 0)
+        sheet.merge_transformed_page(page, move)
+
+
+def _compose(items, layout, target, for_print):
+    """Układa strony podane jako [(dokument, numer strony)]."""
+    readers = {}
+    pages = []
+    for doc, number in items:
+        if doc.id not in readers:
+            readers[doc.id] = PdfReader(doc.pdf).pages
+        pages.append((readers[doc.id][number - 1], doc.edits.get(str(number), {})))
     writer = PdfWriter()
-    for number in numbers:
-        _place(writer, source[number - 1], layout, for_print)
+    for start in range(0, len(pages), layout.per_sheet):
+        _add_sheet(writer, pages[start:start + layout.per_sheet], layout, for_print)
     writer.write(target)
     return target
 
 
-def build_print_pdf(doc, layout):
-    numbers = parse_pages(layout.pages, doc.pages)
-    return _compose(doc, numbers, layout, doc.dir / f"print-{uuid.uuid4().hex}.pdf", True)
+def build_print_pdf(docs, layout):
+    """Kilka dokumentów trafia na wspólne kartki, jeden po drugim."""
+    if len(docs) > 1 and layout.pages:
+        raise LayoutError("Zakres stron działa tylko dla jednego pliku.")
+    items = [(doc, number) for doc in docs for number in parse_pages(layout.pages, doc.pages)]
+    return _compose(items, layout, docs[0].dir / f"print-{uuid.uuid4().hex}.pdf", True)
 
 
-def render_preview(doc, page, layout, thumb=False):
+def build_download(doc):
+    """PDF do pobrania: z obrotem i kadrem, ale bez układania na A4."""
+    writer = PdfWriter()
+    for number, page in enumerate(PdfReader(doc.pdf).pages, 1):
+        move, width, height = _cut(page, doc.edits.get(str(number), {}))
+        writer.add_blank_page(width, height).merge_transformed_page(page, move.translate(width / 2, height / 2))
+    out = io.BytesIO()
+    writer.write(out)
+    out.seek(0)
+    return out
+
+
+def _render(pdf, image, *options):
+    """Zamienia pierwszą wskazaną stronę PDF na obraz; plik docelowy pojawia się od razu cały."""
+    work = image.with_name(f"tmp-{uuid.uuid4().hex}")
+    subprocess.run(
+        ["pdftoppm", "-singlefile", *options, str(pdf), str(work)], check=True, timeout=60, capture_output=True
+    )
+    work.with_suffix(image.suffix).replace(image)
+
+
+def render_sheet(items, layout, thumb=False):
+    """Podgląd jednej kartki ze stronami [(dokument, numer strony)]."""
     dpi = THUMB_DPI if thumb else PREVIEW_DPI
-    size = "fit" if layout.fit else layout.scale
-    image = doc.dir / f"preview-v{doc.version}-{page}-{size}-{layout.orientation}-{dpi}.png"
+    key = repr(([(doc.id, doc.version, number) for doc, number in items], layout, dpi))
+    folder = items[0][0].dir
+    image = folder / f"preview-{hashlib.sha256(key.encode()).hexdigest()[:32]}.png"
     if not image.exists():
-        work = doc.dir / f"tmp-{uuid.uuid4().hex}"
-        sheet = _compose(doc, [page], layout, work.with_suffix(".pdf"), False)
+        sheet = _compose(items, layout, folder / f"tmp-{uuid.uuid4().hex}.pdf", False)
         try:
-            subprocess.run(
-                ["pdftoppm", "-png", "-singlefile", "-r", str(dpi), str(sheet), str(work)],
-                check=True,
-                timeout=60,
-                capture_output=True,
-            )
-            work.with_suffix(".png").replace(image)
+            _render(sheet, image, "-png", "-r", str(dpi))
         finally:
             sheet.unlink(missing_ok=True)
+    return image
+
+
+def render_original(doc, number):
+    """Strona bez obrotu, kadru i marginesów, do edycji."""
+    image = doc.dir / f"preview-original-v{doc.version}-{number}.jpg"
+    if not image.exists():
+        _render(doc.pdf, image, "-jpeg", "-f", str(number), "-scale-to", "1100")
     return image
