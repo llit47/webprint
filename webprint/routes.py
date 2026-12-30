@@ -13,7 +13,15 @@ from converters import (
     render_original,
     render_sheet,
 )
-from printer import PrintError, cancel_job, get_status, parse_options, print_document
+from printer import (
+    PrintError,
+    cancel_job,
+    get_status,
+    parse_options,
+    print_document,
+    print_duplex,
+    send_pdf,
+)
 from scanner import ScanError, arrange_pages, edit_pages, is_scanning, scan_state, start_scan
 from storage import (
     add_history,
@@ -21,6 +29,7 @@ from storage import (
     history_with_status,
     list_scans,
     load_document,
+    print_back,
 )
 
 from .config import MAX_UPLOAD_MB
@@ -171,13 +180,31 @@ def register_routes(app):
             return fail("Pliku nie ma już na serwerze. Dodaj go ponownie.", 404)
         name = docs[0].name if len(docs) == 1 else f"{docs[0].name} (razem plików: {len(docs)})"
 
-        job = print_document(docs, name, parse_layout(data), parse_options(data))
+        layout, options, back = parse_layout(data), parse_options(data), None
+        if data.get("duplex") is True:
+            job, path = print_duplex(docs, name, layout, options)
+            if path:
+                back = {"file": f"{docs[0].id}/{path.name}", "color": options.color, "quality": options.quality}
+        else:
+            job = print_document(docs, name, layout, options)
         # Zadanie jest już w kolejce: błąd zapisu historii nie może udawać błędu druku.
         try:
-            add_history(docs, name, job)
+            add_history(docs, name, job, back)
         except OSError:
             log.exception("Nie udało się zapisać historii dla %s", job)
-        return jsonify({"ok": True, "job": job})
+        return jsonify({"ok": True, "job": job, "back": back is not None})
+
+    @app.route("/api/jobs/<job>/back", methods=["POST"])
+    def api_print_back(job):
+        """Drugie strony kartek, po przełożeniu papieru."""
+
+        def send(entry, path):
+            return send_pdf(path, entry["name"], parse_options(entry["back"]), keep=True)
+
+        back_job = print_back(job, send)
+        if back_job is None:
+            return fail("Drugiej strony nie można teraz wydrukować. Mogła już pójść do drukarki.", 409)
+        return jsonify({"ok": True, "job": back_job})
 
     @app.route("/api/status")
     def api_status():

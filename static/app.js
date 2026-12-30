@@ -692,6 +692,8 @@ function renderPreview() {
   const shared = form.per_sheet.value !== "1";
   $("size-field").hidden = shared; // na wspólnej kartce strony zawsze wypełniają swoje miejsce
   $("scale-field").hidden = shared || form.size.value !== "custom";
+  $("duplex-field").hidden = files.some((f) => f.state === "ready") && sheets().list.length < 2;
+  $("duplex-hint").hidden = !form.duplex.value;
   $("pager").hidden = !(file?.pages > 1);
   $("file-actions").hidden = file?.state !== "ready";
   $("scan-more").hidden = $("rename").hidden = !file?.scan;
@@ -794,6 +796,7 @@ form.onsubmit = async (event) => {
   const queue = files.filter((f) => f.state === "ready");
   if (!queue.length) return;
   const settings = { ...layout(), copies: form.copies.value, color: form.color.value, quality: form.quality.value };
+  settings.duplex = !$("duplex-field").hidden && form.duplex.value === "1";
   if (!$("pages-field").hidden) settings.pages = form.pages.value;
 
   printing = true;
@@ -801,15 +804,17 @@ form.onsubmit = async (event) => {
   renderFiles();
   const errors = [];
   let sent = 0;
-  // Kilka stron na kartce: wszystkie pliki idą razem, żeby mogły dzielić kartki.
-  const batches = settings.per_sheet === "1" ? queue.map((file) => [file]) : [queue];
+  let backOf = null; // zadanie, które czeka na drugą stronę
+  // Kilka stron na kartce albo druk dwustronny: wszystkie pliki idą razem, żeby mogły dzielić kartki.
+  const batches = settings.per_sheet === "1" && !settings.duplex ? queue.map((file) => [file]) : [queue];
   for (const batch of batches) {
     try {
-      await api("/api/print", {
+      const result = await api("/api/print", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...settings, ids: batch.map((file) => file.id) }),
       });
+      if (result.back) backOf = result.job;
       sent += batch.length;
       files = files.filter((f) => !batch.includes(f)); // zostają tylko pliki, których nie wysłano
     } catch (error) {
@@ -818,12 +823,62 @@ form.onsubmit = async (event) => {
   }
   printing = false;
   if (!active()) activeKey = files[0]?.key ?? null;
-  if (!files.length) { form.copies.value = 1; form.pages.value = ""; form.per_sheet.value = "1"; }
+  if (!files.length) { form.copies.value = 1; form.pages.value = ""; form.per_sheet.value = "1"; form.duplex.value = ""; }
   renderFiles();
   if (errors.length) notify(errors.join("\n"));
   else notify(sent > 1 ? `Wysłano do drukarki: ${sent} ${plural(sent, "plik", "pliki", "plików")}.` : "Wysłano do drukarki.", true);
+  if (backOf) openDuplex(backOf);
   refresh();
 };
+
+/* ---------- druga strona kartek ---------- */
+
+let duplexJob = null;
+
+function openDuplex(job) {
+  duplexJob = job;
+  $("duplex-error").hidden = true;
+  renderDuplex("waiting");
+  $("duplex-dialog").showModal();
+  watchDuplex(job);
+}
+
+function renderDuplex(state) {
+  $("duplex-print").disabled = state !== "ready";
+  $("duplex-state").textContent = {
+    waiting: "Drukuję pierwszą stronę…", ready: "Pierwsza strona gotowa. Gdy przełożysz kartki, drukuj dalej.",
+  }[state] ?? "Drugiej strony nie da się już wydrukować. Wydrukuj dokument od nowa.";
+}
+
+/** Pilnuje, żeby druga strona nie ruszyła przed końcem pierwszej. */
+async function watchDuplex(job) {
+  while (duplexJob === job) {
+    try {
+      const entry = (await api("/api/history")).find((e) => e.job === job);
+      if (duplexJob !== job) return;
+      renderDuplex(entry?.back);
+      if (entry?.back !== "waiting") return;
+    } catch { /* chwilowy brak połączenia: próbujemy dalej */ }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+$("duplex-print").onclick = async () => {
+  $("duplex-print").disabled = true;
+  $("duplex-error").hidden = true;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(duplexJob)}/back`, { method: "POST" });
+    $("duplex-dialog").close();
+    notify("Druga strona wysłana do drukarki.", true);
+  } catch (error) {
+    $("duplex-error").textContent = error.message;
+    $("duplex-error").hidden = false;
+    if (duplexJob) watchDuplex(duplexJob);
+  }
+  refreshHistory();
+};
+$("duplex-later").onclick = () => $("duplex-dialog").close();
+$("duplex-dialog").onclose = () => { duplexJob = null; };
 
 /* ---------- drukarka i historia ---------- */
 
@@ -874,7 +929,8 @@ async function refreshHistory() {
     const title = el("div", "title", entry.name);
     title.title = entry.name;
     const meta = el("div", "meta", timeFormat.format(new Date(entry.time)));
-    if (STATUS_TEXT[entry.status]) meta.append(" · ", el("span", entry.status, STATUS_TEXT[entry.status]));
+    const status = entry.back === "ready" && entry.status === "done" ? "Czeka na drugą stronę" : STATUS_TEXT[entry.status];
+    if (status) meta.append(" · ", el("span", entry.status, status));
     what.append(title, meta);
     item.append(what);
     if (entry.status === "active") {
@@ -884,7 +940,7 @@ async function refreshHistory() {
       cancel.onclick = async () => {
         cancel.disabled = true;
         try {
-          await api(`/api/jobs/${encodeURIComponent(entry.job)}/cancel`, { method: "POST" });
+          await api(`/api/jobs/${encodeURIComponent(entry.active_job)}/cancel`, { method: "POST" });
         } catch (error) {
           cancel.disabled = false;
           notify(error.message);
@@ -892,6 +948,12 @@ async function refreshHistory() {
         refreshHistory();
       };
       item.append(cancel);
+    } else if (entry.back === "ready") {
+      const next = el("button", "next", "Druga strona");
+      next.type = "button";
+      next.setAttribute("aria-label", `Drukuj drugą stronę ${entry.name}`);
+      next.onclick = () => openDuplex(entry.job);
+      item.append(next);
     } else if (entry.available) {
       const again = el("button", "", "Ponownie");
       again.type = "button";

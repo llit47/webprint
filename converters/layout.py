@@ -17,6 +17,12 @@ MARGIN = 3.5 * MM  # drukarka nie zadrukowuje 3 mm od krawędzi
 GAP = 5 * MM  # odstęp między stronami na wspólnej kartce
 GRIDS = {1: [(1, 1)], 2: [(1, 2), (2, 1)], 4: [(2, 2)]}  # (kolumny, rzędy)
 MIN_CROP = 0.02
+# Ręczny druk dwustronny: wydrukowany stos wraca do podajnika bez odwracania i obracania.
+# Drukarka bierze wtedy kartki od ostatniej, a druga strona wychodzi do góry nogami.
+# Sprawdzone na Brother DCP-J105; inna drukarka może wymagać innych wartości.
+BACK_REVERSED = True
+BACK_UPSIDE_DOWN = True
+MAX_DUPLEX_SHEETS = 100  # tyle mieści podajnik
 PREVIEW_DPI = 90
 THUMB_DPI = 32
 
@@ -127,7 +133,7 @@ def _cell(landscape, columns, rows):
     )
 
 
-def _add_sheet(writer, pages, layout, for_print):
+def _add_sheet(writer, pages, layout, for_print, back=False):
     """Układa na jednej kartce strony podane jako [(strona, jej obrót i kadr)]."""
     parts = [(page, *_cut(page, edit)) for page, edit in pages]
     landscape, columns, rows = _arrange(parts, layout)
@@ -145,17 +151,29 @@ def _add_sheet(writer, pages, layout, for_print):
         )
         if turn:
             move = move.rotate(90).translate(SHORT, 0)
+        # Kartkę odwraca się jak w książce, więc treść pozioma ma z tyłu górę po przeciwnej stronie.
+        if back and BACK_UPSIDE_DOWN != turn:
+            move = move.rotate(180).translate(SHORT, LONG)
         sheet.merge_transformed_page(page, move)
 
 
-def _compose(items, layout, target, for_print):
-    """Układa strony podane jako [(dokument, numer strony)]."""
+def _load(items):
+    """Zamienia [(dokument, numer strony)] na [(strona, jej obrót i kadr)]; None to pusta strona."""
     readers = {}
     pages = []
-    for doc, number in items:
+    for item in items:
+        if item is None:
+            pages.append(None)
+            continue
+        doc, number = item
         if doc.id not in readers:
             readers[doc.id] = PdfReader(doc.pdf).pages
         pages.append((readers[doc.id][number - 1], doc.edits.get(str(number), {})))
+    return pages
+
+
+def _compose(items, layout, target, for_print):
+    pages = _load(items)
     writer = PdfWriter()
     for start in range(0, len(pages), layout.per_sheet):
         _add_sheet(writer, pages[start:start + layout.per_sheet], layout, for_print)
@@ -163,11 +181,57 @@ def _compose(items, layout, target, for_print):
     return target
 
 
-def build_print_pdf(docs, layout):
-    """Kilka dokumentów trafia na wspólne kartki, jeden po drugim."""
+def _chosen(docs, layout):
     if len(docs) > 1 and layout.pages:
         raise LayoutError("Zakres stron działa tylko dla jednego pliku.")
-    items = [(doc, number) for doc in docs for number in parse_pages(layout.pages, doc.pages)]
+    return [[(doc, number) for number in parse_pages(layout.pages, doc.pages)] for doc in docs]
+
+
+def build_duplex_pdfs(docs, layout, copies):
+    """Dwa pliki: przody i tyły kartek, z powielonymi kopiami. None, gdy wystarczy jedna strona kartki."""
+    items = []
+    for chosen in _chosen(docs, layout):
+        # Dokument wielostronicowy zaczyna się na nowej kartce, a pojedyncze strony wypełniają kolejne.
+        alone = layout.per_sheet == 1 and len(chosen) > 1
+        if alone and len(items) % 2:
+            items.append(None)
+        items += chosen
+        if alone and len(items) % 2:
+            items.append(None)
+    while items[-1] is None:
+        items.pop()
+    pages = _load(items)
+    sides = [pages[i:i + layout.per_sheet] for i in range(0, len(pages), layout.per_sheet)]
+    if len(sides) < 2:
+        return None
+    if len(sides) % 2:
+        sides.append([None])
+    if len(sides) // 2 * copies > MAX_DUPLEX_SHEETS:
+        raise LayoutError(f"Dwustronnie można wydrukować naraz najwyżej {MAX_DUPLEX_SHEETS} kartek.")
+    targets = []
+    for back in (False, True):
+        writer = PdfWriter()
+        for side in sides[back::2]:
+            if side == [None]:
+                writer.add_blank_page(SHORT, LONG)
+            else:
+                _add_sheet(writer, side, layout, True, back)
+        order = list(writer.pages)
+        if back and BACK_REVERSED:
+            order.reverse()
+        stack = PdfWriter()
+        for _ in range(copies):
+            for page in order:
+                stack.add_page(page)
+        target = docs[0].dir / f"{'back' if back else 'print'}-{uuid.uuid4().hex}.pdf"
+        stack.write(target)
+        targets.append(target)
+    return targets
+
+
+def build_print_pdf(docs, layout):
+    """Kilka dokumentów trafia na wspólne kartki, jeden po drugim."""
+    items = [item for chosen in _chosen(docs, layout) for item in chosen]
     return _compose(items, layout, docs[0].dir / f"print-{uuid.uuid4().hex}.pdf", True)
 
 

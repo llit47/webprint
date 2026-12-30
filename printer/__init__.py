@@ -6,7 +6,9 @@ from .cups import (
     get_status,
     parse_options,
     print_document,
+    print_duplex,
     queued_jobs,
+    send_pdf,
 )
 
 __all__ = [
@@ -17,5 +19,7 @@ __all__ = [
     "get_status",
     "parse_options",
     "print_document",
+    "print_duplex",
     "queued_jobs",
+    "send_pdf",
 ]
