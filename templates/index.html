@@ -11,7 +11,7 @@
 <body data-max-mb="{{ max_mb }}">
 
 <header>
-  <h1>Drukarka</h1>
+  <h1><a href="/" id="home" class="logo" title="Strona główna"><img src="{{ url_for('static', filename='icon.svg') }}" width="52" height="52" alt="Drukarka, strona główna"></a></h1>
   <div class="printer" id="printer" data-level="unknown">
     <div class="printer-state" role="status"><span class="dot"></span><span id="printer-text">Sprawdzam drukarkę…</span></div>
     <ul class="inks" id="inks" aria-label="Poziom tuszu"></ul>
@@ -23,6 +23,8 @@
 
   <input type="file" id="picker" class="visually-hidden" multiple tabindex="-1" aria-label="Wybierz pliki"
     accept=".pdf,image/*,.heic,.heif,.doc,.docx,.odt,.rtf,.xls,.xlsx,.ods,.ppt,.pptx,.odp,.txt,.md,.log,.csv">
+
+  <button type="button" id="resume" class="resume" hidden></button>
 
   <div class="tiles" id="tiles">
     <button type="button" id="drop" class="tile drop">

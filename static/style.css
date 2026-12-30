@@ -25,6 +25,10 @@ button { cursor: pointer; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.logo { display: block; border-radius: 13px; transition: transform .15s; }
+.logo img { display: block; }
+.logo:hover { transform: scale(1.05); }
+.logo:active { transform: scale(.97); }
 .printer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
 .printer-state { display: flex; align-items: center; gap: 8px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
@@ -40,6 +44,11 @@ header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; jus
 
 .notice { padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; background: var(--err-bg); color: var(--err); white-space: pre-line; }
 .notice.ok { background: var(--ok-bg); color: var(--ok); }
+
+.resume {
+  display: block; width: 100%; min-height: 48px; margin-bottom: 16px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 12px;
+  background: var(--surface); color: var(--accent); font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
 .tile {

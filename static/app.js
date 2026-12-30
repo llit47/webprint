@@ -11,6 +11,8 @@ let files = []; // {key, name, state: "loading" | "ready" | "failed", id, pages,
 let activeKey = null;
 let nextKey = 1;
 let printing = false;
+let home = false; // widok główny mimo otwartych plików
+let homeVisits = 0;
 
 async function api(url, options) {
   let response;
@@ -80,7 +82,8 @@ async function addFiles(list) {
   const added = [...list].map((blob) => ({ key: nextKey++, name: blob.name, state: "loading", page: 1, blob }));
   if (!added.length) return;
   files.push(...added);
-  if (!active()) activeKey = added[0].key;
+  if (home || !active()) activeKey = added[0].key;
+  home = false;
   renderFiles();
   // Po kolei, żeby nie zająć całej pamięci małego serwera.
   for (const file of added) {
@@ -104,6 +107,7 @@ async function reopen(id) {
   const open = files.find((f) => f.id === id);
   if (open) {
     activeKey = open.key;
+    home = false;
     renderFiles();
     $("workspace").scrollIntoView({ block: "start" });
     return;
@@ -113,6 +117,7 @@ async function reopen(id) {
     const entry = { key: nextKey++, name: file.name, state: "ready", id, pages: file.pages, scan: file.scan, version: file.version, page: 1 };
     files.push(entry);
     activeKey = entry.key;
+    home = false;
     renderFiles();
     $("workspace").scrollIntoView({ block: "start" });
   } catch (error) {
@@ -128,10 +133,26 @@ function removeFile(key) {
   renderFiles();
 }
 
+/** Pokazuje widok główny. Otwarte pliki, wysyłanie i skanowanie zostają w tle. */
+function goHome() {
+  notify("");
+  if (files.length && !home) {
+    home = true;
+    homeVisits += 1;
+    renderFiles();
+  }
+  scrollTo({ top: 0 });
+}
+
 function renderFiles() {
-  $("workspace").hidden = !files.length;
-  $("tiles").classList.toggle("compact", files.length > 0);
-  $("drop").querySelector(".cta").textContent = files.length ? "Dodaj pliki" : "Wybierz pliki";
+  if (!files.length) home = false;
+  const working = files.length > 0 && !home;
+  $("workspace").hidden = !working;
+  $("resume").hidden = !home;
+  $("resume").textContent = files.length > 1
+    ? `← Wróć do otwartych plików (${files.length})` : `← Wróć do: ${files[0]?.name}`;
+  $("tiles").classList.toggle("compact", working);
+  $("drop").querySelector(".cta").textContent = working ? "Dodaj pliki" : "Wybierz pliki";
   $("files").replaceChildren(...files.map((file) => {
     const item = el("li", `${file.key === activeKey ? "active" : ""} ${file.state}`);
     const name = el("button", "name", file.state === "loading" ? `${file.name} …` : file.name);
@@ -160,7 +181,7 @@ let scanning = false;
 
 function renderScan() {
   $("scan").disabled = $("scan-more").disabled = $("arrange").disabled = scanning || printing;
-  $("scan").textContent = scanning ? "Skanuję…" : files.length ? "Nowy skan" : "Rozpocznij skanowanie";
+  $("scan").textContent = scanning ? "Skanuję…" : files.length && !home ? "Nowy skan" : "Rozpocznij skanowanie";
   $("scan-more").textContent = scanning ? "Skanuję…" : "Doskanuj stronę";
 }
 
@@ -183,6 +204,7 @@ async function waitForScan(id) {
 async function scan(target) {
   if (scanning) return;
   scanning = true;
+  const visits = homeVisits;
   notify("");
   renderScan();
   const { mode, dpi } = $("scan-form");
@@ -201,6 +223,7 @@ async function scan(target) {
     entry.version = saved.version;
     entry.pages = entry.page = saved.pages; // od razu pokazujemy nową stronę
     activeKey = entry.key;
+    if (visits === homeVisits) home = false; // kto w trakcie wyszedł na stronę główną, zostaje na niej
   } catch (error) {
     notify(error.message);
   }
@@ -649,6 +672,12 @@ async function poll() {
 
 /* ---------- zdarzenia ---------- */
 
+$("home").onclick = (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return; // nowa karta działa jak zwykle
+  event.preventDefault();
+  goHome();
+};
+$("resume").onclick = () => { home = false; renderFiles(); };
 $("drop").onclick = () => $("picker").click();
 $("picker").onchange = (event) => { addFiles(event.target.files); event.target.value = ""; };
 $("scan-form").onsubmit = (event) => { event.preventDefault(); scan(); };
