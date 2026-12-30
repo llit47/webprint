@@ -9,7 +9,7 @@ from datetime import datetime
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-from storage import create_document, discard_document, load_document
+from storage import create_document, discard_document, list_scans, load_document
 from webprint.config import SCANNER_DEVICE
 
 log = logging.getLogger(__name__)
@@ -114,11 +114,20 @@ def _acquire(mode, dpi, target):
         raise ScanError("Skaner nie odpowiada. Sprawdź, czy drukarka jest włączona.")
 
 
+def _free_name(base):
+    """Dwa skany z tej samej minuty dostają różne nazwy: „Skan … (2).pdf”."""
+    taken = {doc.name for doc in list_scans()}
+    name, number = f"{base}.pdf", 2
+    while name in taken:
+        name, number = f"{base} ({number}).pdf", number + 1
+    return name
+
+
 def _scan_page(mode, dpi, doc):
     created = doc is None
     if created:
         doc = create_document("")
-        doc.name = datetime.now().strftime("Skan %Y-%m-%d %H.%M.pdf")
+        doc.name = _free_name(datetime.now().strftime("Skan %Y-%m-%d %H.%M"))
         doc.scan = True
     else:
         doc = load_document(doc.id)  # strony mogły zmienić się tuż przed startem

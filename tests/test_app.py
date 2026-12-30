@@ -295,6 +295,18 @@ def test_scans_are_kept_until_deleted(client, fake_scanner):
     assert client.get(f"/api/files/{kept['id']}/pdf").status_code == 404
 
 
+def test_scans_from_the_same_minute_have_different_names(client, fake_scanner, monkeypatch):
+    from datetime import datetime
+
+    class Clock:
+        now = staticmethod(lambda: datetime(2031, 5, 6, 7, 8))
+
+    monkeypatch.setattr("scanner.sane.datetime", Clock)
+    names = [scan(client)["file"]["name"] for _ in range(3)]
+    base = "Skan 2031-05-06 07.08"
+    assert names == [f"{base}.pdf", f"{base} (2).pdf", f"{base} (3).pdf"]
+
+
 def test_rename_scan(client, fake_scanner):
     doc = scan(client)["file"]["id"]
     renamed = client.patch(f"/api/files/{doc}", json={"name": " Umowa a/b\\c\n2026 "}).json["file"]
